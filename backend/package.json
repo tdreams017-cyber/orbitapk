@@ -1,0 +1,12 @@
+{
+  "name": "smart-orbit-control-plane",
+  "version": "1.0.0",
+  "description": "SMART ORBIT INTERNET Cloud Run control plane, telemetry ingestion, satellite provider adapter registry, and sponsorship admin API",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

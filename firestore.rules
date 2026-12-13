@@ -1,0 +1,172 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.userId == userId &&
+             data.userId == request.auth.uid &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.planTier in ['FREE_SPONSORED', 'GRANT_SUPPORTED', 'ENTERPRISE_SPONSORED'] &&
+             data.anonymizeTelemetry is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidConnectionLog(data, userId) {
+      return data.userId == userId &&
+             data.userId == request.auth.uid &&
+             data.networkType is string && data.networkType.size() >= 1 && data.networkType.size() <= 60 &&
+             data.connectionSource is string && data.connectionSource.size() >= 1 && data.connectionSource.size() <= 80 &&
+             data.downloadMbps is number && data.downloadMbps >= 0 && data.downloadMbps <= 50000 &&
+             data.uploadMbps is number && data.uploadMbps >= 0 && data.uploadMbps <= 50000 &&
+             data.latencyMs is int && data.latencyMs >= 0 && data.latencyMs <= 60000 &&
+             data.packetLossPercent is number && data.packetLossPercent >= 0 && data.packetLossPercent <= 100 &&
+             data.compatibilityTier in ['A', 'B', 'C', 'D', 'E'] &&
+             data.simulated is bool &&
+             data.handoverSummary is string && data.handoverSummary.size() <= 180 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidRegisteredDevice(data, userId) {
+      return data.userId == userId &&
+             data.userId == request.auth.uid &&
+             data.deviceModel is string && data.deviceModel.size() >= 1 && data.deviceModel.size() <= 80 &&
+             data.manufacturer is string && data.manufacturer.size() >= 1 && data.manufacturer.size() <= 60 &&
+             data.androidVersion is string && data.androidVersion.size() >= 1 && data.androidVersion.size() <= 50 &&
+             data.compatibilityTier in ['A', 'B', 'C', 'D', 'E'] &&
+             data.supports5g is bool &&
+             data.supportsNtn is bool &&
+             data.carrierName is string && data.carrierName.size() >= 1 && data.carrierName.size() <= 80 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAiNetworkReport(data, userId) {
+      return data.userId == userId &&
+             data.userId == request.auth.uid &&
+             data.recommendedNetwork is string && data.recommendedNetwork.size() >= 1 && data.recommendedNetwork.size() <= 80 &&
+             data.healthScore is int && data.healthScore >= 0 && data.healthScore <= 100 &&
+             data.anomalyStatus is string && data.anomalyStatus.size() >= 1 && data.anomalyStatus.size() <= 120 &&
+             data.powerProfile is string && data.powerProfile.size() >= 1 && data.powerProfile.size() <= 80 &&
+             data.satelliteWindow is string && data.satelliteWindow.size() >= 1 && data.satelliteWindow.size() <= 120 &&
+             data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 1000 &&
+             data.simulatedInput is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidSecurityAuditEvent(data, userId) {
+      return data.userId == userId &&
+             data.userId == request.auth.uid &&
+             data.eventType is string && data.eventType.size() >= 1 && data.eventType.size() <= 60 &&
+             data.severity in ['INFO', 'WARN', 'ALERT'] &&
+             data.detail is string && data.detail.size() >= 1 && data.detail.size() <= 240 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'planTier', 'anonymizeTelemetry', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'planTier', 'anonymizeTelemetry', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'planTier', 'anonymizeTelemetry', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /connection_logs/{logId} {
+        allow get: if isOwner(userId) && isValidId(logId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(logId) &&
+                         incoming().keys().hasAll(['userId', 'networkType', 'connectionSource', 'downloadMbps', 'uploadMbps', 'latencyMs', 'packetLossPercent', 'compatibilityTier', 'simulated', 'handoverSummary', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'networkType', 'connectionSource', 'downloadMbps', 'uploadMbps', 'latencyMs', 'packetLossPercent', 'compatibilityTier', 'simulated', 'handoverSummary', 'createdAt']) &&
+                         isValidConnectionLog(incoming(), userId);
+
+        allow update: if false; // Telemetry logs are append-only immutable records
+        allow delete: if isOwner(userId) && isValidId(logId);
+      }
+
+      match /devices/{deviceId} {
+        allow get: if isOwner(userId) && isValidId(deviceId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(deviceId) &&
+                         incoming().keys().hasAll(['userId', 'deviceModel', 'manufacturer', 'androidVersion', 'compatibilityTier', 'supports5g', 'supportsNtn', 'carrierName', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'deviceModel', 'manufacturer', 'androidVersion', 'compatibilityTier', 'supports5g', 'supportsNtn', 'carrierName', 'createdAt', 'updatedAt']) &&
+                         isValidRegisteredDevice(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(deviceId) &&
+                         isValidRegisteredDevice(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['deviceModel', 'manufacturer', 'androidVersion', 'compatibilityTier', 'supports5g', 'supportsNtn', 'carrierName', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(deviceId);
+      }
+
+      match /ai_reports/{reportId} {
+        allow get: if isOwner(userId) && isValidId(reportId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(reportId) &&
+                         incoming().keys().hasAll(['userId', 'recommendedNetwork', 'healthScore', 'anomalyStatus', 'powerProfile', 'satelliteWindow', 'summary', 'simulatedInput', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'recommendedNetwork', 'healthScore', 'anomalyStatus', 'powerProfile', 'satelliteWindow', 'summary', 'simulatedInput', 'createdAt']) &&
+                         isValidAiNetworkReport(incoming(), userId);
+
+        allow update: if false; // AI reports are immutable snapshots
+        allow delete: if isOwner(userId) && isValidId(reportId);
+      }
+
+      match /audit_events/{eventId} {
+        allow get: if isOwner(userId) && isValidId(eventId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(eventId) &&
+                         incoming().keys().hasAll(['userId', 'eventType', 'severity', 'detail', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'eventType', 'severity', 'detail', 'createdAt']) &&
+                         isValidSecurityAuditEvent(incoming(), userId);
+
+        allow update: if false; // Security audit events are append-only
+        allow delete: if false; // Preserve audit trail integrity
+      }
+    }
+  }
+}

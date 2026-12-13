@@ -1,0 +1,143 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated Smart Orbit user profile and free connectivity plan tier.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string", "description": "User display name" },
+        "planTier": {
+          "type": "string",
+          "enum": ["FREE_SPONSORED", "GRANT_SUPPORTED", "ENTERPRISE_SPONSORED"]
+        },
+        "anonymizeTelemetry": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "displayName", "planTier", "anonymizeTelemetry", "createdAt", "updatedAt"]
+    },
+    "ConnectionLog": {
+      "title": "ConnectionLog",
+      "description": "Telemetry log for an executed One-Tap Connect or speed probe.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "networkType": { "type": "string" },
+        "connectionSource": { "type": "string" },
+        "downloadMbps": { "type": "number" },
+        "uploadMbps": { "type": "number" },
+        "latencyMs": { "type": "integer" },
+        "packetLossPercent": { "type": "number" },
+        "compatibilityTier": { "type": "string", "enum": ["A", "B", "C", "D", "E"] },
+        "simulated": { "type": "boolean" },
+        "handoverSummary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "networkType",
+        "connectionSource",
+        "downloadMbps",
+        "uploadMbps",
+        "latencyMs",
+        "packetLossPercent",
+        "compatibilityTier",
+        "simulated",
+        "handoverSummary",
+        "createdAt"
+      ]
+    },
+    "RegisteredDevice": {
+      "title": "RegisteredDevice",
+      "description": "Device compatibility audit record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "deviceModel": { "type": "string" },
+        "manufacturer": { "type": "string" },
+        "androidVersion": { "type": "string" },
+        "compatibilityTier": { "type": "string", "enum": ["A", "B", "C", "D", "E"] },
+        "supports5g": { "type": "boolean" },
+        "supportsNtn": { "type": "boolean" },
+        "carrierName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "deviceModel",
+        "manufacturer",
+        "androidVersion",
+        "compatibilityTier",
+        "supports5g",
+        "supportsNtn",
+        "carrierName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AiNetworkReport": {
+      "title": "AiNetworkReport",
+      "description": "Gemini AI network optimization and health report.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "recommendedNetwork": { "type": "string" },
+        "healthScore": { "type": "integer" },
+        "anomalyStatus": { "type": "string" },
+        "powerProfile": { "type": "string" },
+        "satelliteWindow": { "type": "string" },
+        "summary": { "type": "string" },
+        "simulatedInput": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "recommendedNetwork",
+        "healthScore",
+        "anomalyStatus",
+        "powerProfile",
+        "satelliteWindow",
+        "summary",
+        "simulatedInput",
+        "createdAt"
+      ]
+    },
+    "SecurityAuditEvent": {
+      "title": "SecurityAuditEvent",
+      "description": "Security and auth audit trail entry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "eventType": { "type": "string" },
+        "severity": { "type": "string", "enum": ["INFO", "WARN", "ALERT"] },
+        "detail": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "eventType", "severity", "detail", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile document keyed by UID"
+    },
+    "/users/{userId}/connection_logs/{logId}": {
+      "schema": { "$ref": "#/entities/ConnectionLog" },
+      "description": "User-scoped connection telemetry logs"
+    },
+    "/users/{userId}/devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/RegisteredDevice" },
+      "description": "User-scoped audited devices"
+    },
+    "/users/{userId}/ai_reports/{reportId}": {
+      "schema": { "$ref": "#/entities/AiNetworkReport" },
+      "description": "User-scoped Gemini AI network reports"
+    },
+    "/users/{userId}/audit_events/{eventId}": {
+      "schema": { "$ref": "#/entities/SecurityAuditEvent" },
+      "description": "User-scoped security audit logs"
+    }
+  }
+}
