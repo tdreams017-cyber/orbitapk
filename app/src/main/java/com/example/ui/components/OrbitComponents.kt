@@ -26,7 +26,6 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.HourglassTop
-import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -60,59 +59,16 @@ import com.example.ui.theme.TelemetryCrimson
 import com.example.ui.theme.TelemetryEmerald
 
 @Composable
-fun SimulatedBanner(
-    modifier: Modifier = Modifier,
-    detail: String = "SIMULATED test harness active — values below are synthetic test telemetry, not a live satellite link."
-) {
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("simulated_banner"),
-        color = TelemetryAmber.copy(alpha = 0.16f),
-        shape = MaterialTheme.shapes.medium,
-        border = BorderStroke(1.dp, TelemetryAmber.copy(alpha = 0.7f))
-    ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Science,
-                contentDescription = "Simulated telemetry notice",
-                tint = TelemetryAmber,
-                modifier = Modifier.size(20.dp)
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Column {
-                Text(
-                    text = "SIMULATED TELEMETRY",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = TelemetryAmber,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = detail,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-        }
-    }
-}
-
-@Composable
 fun ConnectNowHeroButton(
     isRunning: Boolean,
     isConnected: Boolean,
-    isSimulated: Boolean,
-    arabicLabels: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val pulseTransition = rememberInfiniteTransition(label = "orbit_pulse")
     val pulseScale by pulseTransition.animateFloat(
         initialValue = 1f,
-        targetValue = 1.06f,
+        targetValue = 1.05f,
         animationSpec = infiniteRepeatable(
             animation = tween(1400),
             repeatMode = RepeatMode.Reverse
@@ -120,11 +76,7 @@ fun ConnectNowHeroButton(
         label = "pulse_scale"
     )
     val accentColor by animateColorAsState(
-        targetValue = when {
-            isSimulated -> TelemetryAmber
-            isConnected -> TelemetryEmerald
-            else -> OrbitalCyan
-        },
+        targetValue = if (isConnected) TelemetryEmerald else OrbitalCyan,
         label = "connect_accent"
     )
 
@@ -168,19 +120,19 @@ fun ConnectNowHeroButton(
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                     Text(
-                        text = if (arabicLabels) "جارٍ فحص وتشغيل الاتصال..." else "RUNNING 8-STEP CONNECT...",
+                        text = "جارٍ فحص وربط الشبكة الفعلية...",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
                 } else {
                     Icon(
                         imageVector = Icons.Filled.Bolt,
-                        contentDescription = "Connect Now",
+                        contentDescription = "اتصل الآن",
                         modifier = Modifier.size(24.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (arabicLabels) "CONNECT NOW • اتصال فوري" else "CONNECT NOW",
+                        text = if (isConnected) "إعادة فحص وربط الاتصال الآن" else "اتصل الآن بضغطة واحدة",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
@@ -265,7 +217,7 @@ fun CompatibilityTierBadge(tier: CompatibilityTier, modifier: Modifier = Modifie
         border = BorderStroke(1.dp, color.copy(alpha = 0.6f))
     ) {
         Text(
-            text = "TIER ${tier.code} • ${tier.label.uppercase()}",
+            text = "الفئة ${tier.code} • ${tier.label}",
             style = MaterialTheme.typography.labelSmall,
             color = color,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
@@ -285,7 +237,7 @@ fun EightStepPipelineCard(
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
-                text = "ONE-TAP CONNECT PIPELINE",
+                text = "مسار الاتصال الفعلي (8 خطوات)",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary
             )
@@ -352,7 +304,7 @@ fun SectionHeader(
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
         Text(
-            text = overline.uppercase(),
+            text = overline,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.primary
         )

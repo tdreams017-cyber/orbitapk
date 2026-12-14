@@ -1,7 +1,6 @@
 package com.example
 
 import android.content.Context
-import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import androidx.test.core.app.ApplicationProvider
 import com.example.engine.OneTapConnectOrchestrator
@@ -13,7 +12,6 @@ import com.example.model.CompatibilityTier
 import com.example.model.ConnectStepStatus
 import com.example.model.HandoverState
 import com.example.model.NetworkPreferences
-import com.example.model.NetworkType
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -43,17 +41,6 @@ class SmartOrbitEnginesTest {
                 report.tier == CompatibilityTier.D_TERRESTRIAL_ONLY ||
                 report.tier == CompatibilityTier.E_EXTERNAL_HARDWARE_REQUIRED
         )
-    }
-
-    @Test
-    fun `satellite engine tags simulated telemetry explicitly as SIMULATED`() {
-        val engine = SatelliteConnectivityEngine(context)
-        val sim = engine.createSimulatedNtnTelemetry(baseBytes = 2048L)
-        assertTrue(sim.isSimulated)
-        assertFalse(sim.isSatelliteActive)
-        assertEquals(NetworkType.SIMULATED_SATELLITE_NTN, sim.networkType)
-        assertTrue(sim.signalQualityLabel.contains("SIMULATED"))
-        assertTrue(sim.activeRadioDetail.contains("SIMULATED"))
     }
 
     @Test
@@ -123,7 +110,7 @@ class SmartOrbitEnginesTest {
         var lastState = com.example.model.ConnectPipelineState()
         orchestrator.executeOneTapConnect(
             isAuthenticated = true,
-            preferences = NetworkPreferences(autoFallbackWithConsent = false, simulatedSandboxEnabled = false),
+            preferences = NetworkPreferences(autoFallbackWithConsent = false),
             currentObservation = SatelliteLinkObservation(true, true, false, false, false, 15000, 5000, HandoverState.TERRESTRIAL_ACTIVE),
             fallbackConsentGranted = false,
             onProgress = { lastState = it },
@@ -132,28 +119,5 @@ class SmartOrbitEnginesTest {
 
         assertTrue(lastState.awaitingFallbackConsent)
         assertEquals(ConnectStepStatus.WARNING, lastState.steps[4].status)
-    }
-
-    @Test
-    fun `one-tap orchestrator connects in SIMULATED sandbox mode when enabled`() = runTest {
-        val compat = DeviceCompatibilityEngine(context)
-        val sat = SatelliteConnectivityEngine(context)
-        val fiveG = Orbit5gEngine(context)
-        val orchestrator = OneTapConnectOrchestrator(compat, sat, fiveG)
-
-        var lastState = com.example.model.ConnectPipelineState()
-        var capturedSimulated = false
-        orchestrator.executeOneTapConnect(
-            isAuthenticated = true,
-            preferences = NetworkPreferences(simulatedSandboxEnabled = true),
-            currentObservation = SatelliteLinkObservation(false, false, false, false, false, 0, 0, HandoverState.IDLE),
-            fallbackConsentGranted = false,
-            onProgress = { lastState = it },
-            onTelemetryReady = { telemetry, _ -> capturedSimulated = telemetry.isSimulated }
-        )
-
-        assertTrue(capturedSimulated)
-        assertTrue(lastState.completedSuccessfully)
-        assertTrue(lastState.statusHeadline.contains("SIMULATED"))
     }
 }

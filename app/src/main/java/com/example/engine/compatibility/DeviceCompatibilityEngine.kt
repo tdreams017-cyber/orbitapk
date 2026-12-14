@@ -20,7 +20,7 @@ class DeviceCompatibilityEngine(private val context: Context) {
         val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
 
         val apiLevel = Build.VERSION.SDK_INT
-        val androidVersion = "Android ${Build.VERSION.RELEASE} (API $apiLevel)"
+        val androidVersion = "أندرويد ${Build.VERSION.RELEASE} (API $apiLevel)"
         val supportsAndroidSatelliteFramework = apiLevel >= 35
 
         var satelliteSupportedByOs = false
@@ -33,13 +33,13 @@ class DeviceCompatibilityEngine(private val context: Context) {
                 if (service != null) {
                     satelliteSupportedByOs = true
                 } else {
-                    oemRestrictions.add("SatelliteManager system service returned null on this build/OEM")
+                    oemRestrictions.add("خدمة SatelliteManager غير مفعّلة في هذا البناء من الشركة المصنّعة")
                 }
             } catch (_: Throwable) {
-                oemRestrictions.add("SatelliteManager class unavailable on current firmware")
+                oemRestrictions.add("واجهة SatelliteManager غير متاحة في نظام التشغيل الحالي")
             }
         } else {
-            oemRestrictions.add("Android 15+ (API 35+) is required for native SatelliteManager APIs")
+            oemRestrictions.add("يتطلب إطار الاتصال الفضائي الأصلي نظام أندرويد 15 (API 35) أو أحدث")
         }
 
         val hasPhoneStatePermission = ContextCompat.checkSelfPermission(
@@ -47,17 +47,32 @@ class DeviceCompatibilityEngine(private val context: Context) {
             Manifest.permission.READ_PHONE_STATE
         ) == PackageManager.PERMISSION_GRANTED
 
+        val simStateLabel = when (runCatching { telephony?.simState }.getOrNull()) {
+            TelephonyManager.SIM_STATE_READY -> "شريحة SIM جاهزة"
+            TelephonyManager.SIM_STATE_ABSENT -> "لا توجد شريحة SIM"
+            TelephonyManager.SIM_STATE_PIN_REQUIRED -> "الشريحة مقفلة برمز PIN"
+            TelephonyManager.SIM_STATE_PUK_REQUIRED -> "الشريحة مقفلة برمز PUK"
+            TelephonyManager.SIM_STATE_NOT_READY -> "الشريحة قيد التهيئة"
+            else -> "حالة الشريحة غير معروفة"
+        }
+
+        val mobileDataEnabled = if (hasPhoneStatePermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { telephony?.isDataEnabled == true }.getOrDefault(false)
+        } else {
+            false
+        }
+
         val carrierName = runCatching {
             val raw = telephony?.networkOperatorName?.takeIf { it.isNotBlank() }
                 ?: telephony?.simOperatorName?.takeIf { it.isNotBlank() }
-            raw ?: "No Active SIM / Carrier"
-        }.getOrDefault("Unavailable")
+            raw ?: "لا يوجد مشغّل نشط"
+        }.getOrDefault("غير متاح")
 
         val carrierPlmn = runCatching {
             telephony?.networkOperator?.takeIf { it.isNotBlank() }
                 ?: telephony?.simOperator?.takeIf { it.isNotBlank() }
-                ?: "N/A"
-        }.getOrDefault("N/A")
+                ?: "غير متاح"
+        }.getOrDefault("غير متاح")
 
         val activeNetwork = connectivity?.activeNetwork
         val caps = activeNetwork?.let { connectivity.getNetworkCapabilities(it) }
@@ -82,10 +97,10 @@ class DeviceCompatibilityEngine(private val context: Context) {
         }
 
         if (!hasPhoneStatePermission) {
-            oemRestrictions.add("READ_PHONE_STATE not granted; deep modem radio-access bitmask inspection limited")
+            oemRestrictions.add("لم يُمنح إذن READ_PHONE_STATE؛ امنحه لقراءة تفاصيل المودم وإشارة الشبكة الفعلية")
         }
         if (!hasTelephony) {
-            oemRestrictions.add("Device reports no FEATURE_TELEPHONY cellular baseband")
+            oemRestrictions.add("الجهاز لا يحتوي على مودم اتصال خلوي (FEATURE_TELEPHONY)")
         }
 
         val supportsNtn = hasTransportSatellite || (satelliteSupportedByOs && hasTelephony)
@@ -93,7 +108,7 @@ class DeviceCompatibilityEngine(private val context: Context) {
         val tier = when {
             !hasTelephony -> CompatibilityTier.E_EXTERNAL_HARDWARE_REQUIRED
             hasTransportSatellite && satelliteSupportedByOs -> CompatibilityTier.A_DIRECT_SATELLITE
-            satelliteSupportedByOs && carrierPlmn != "N/A" -> CompatibilityTier.B_CARRIER_SATELLITE
+            satelliteSupportedByOs && carrierPlmn != "غير متاح" -> CompatibilityTier.B_CARRIER_SATELLITE
             satelliteSupportedByOs -> CompatibilityTier.C_SATELLITE_MESSAGING_ONLY
             else -> CompatibilityTier.D_TERRESTRIAL_ONLY
         }
@@ -104,24 +119,24 @@ class DeviceCompatibilityEngine(private val context: Context) {
         val bandsSummary = buildString {
             if (hasTelephony) {
                 append("4G LTE / ")
-                append(if (supports5gModem) "5G NR Sub-6" else "Legacy 3G/4G")
-                if (supportsNtn) append(" / 3GPP NTN Capable")
+                append(if (supports5gModem) "5G NR Sub-6" else "3G / 4G قياسي")
+                if (supportsNtn) append(" / داعم لمعيار 3GPP NTN")
             } else {
-                append("Wi-Fi / Ethernet Only")
+                append("Wi-Fi / إيثرنت فقط")
             }
         }
 
         val diagnosticSummary = when (tier) {
             CompatibilityTier.A_DIRECT_SATELLITE ->
-                "Active Direct-to-Device satellite transport detected via Android Satellite Framework."
+                "تم رصد قناة اتصال فضائي مباشر نشطة عبر إطار أندرويد للأقمار الصناعية."
             CompatibilityTier.B_CARRIER_SATELLITE ->
-                "Android 15+ Satellite Framework present; live NTN data depends on carrier entitlement ($carrierName)."
+                "نظام أندرويد 15+ جاهز للاتصال الفضائي؛ تفعيل بيانات NTN الفعلية يعتمد على تغطية وترخيص المشغّل ($carrierName)."
             CompatibilityTier.C_SATELLITE_MESSAGING_ONLY ->
-                "Satellite Framework detected without active carrier NTN data provisioning."
+                "إطار الأقمار الصناعية متاح بالنظام بدون تفعيل باقة NTN من مشغّل الاتصالات."
             CompatibilityTier.D_TERRESTRIAL_ONLY ->
-                "Classified Terrestrial Only (4G/5G/Wi-Fi). Direct satellite activation is disabled to prevent false claims."
+                "الجهاز مصنّف للشبكات الأرضية (5G / 4G / Wi-Fi). يعمل التطبيق فعلياً عبر ربط وقياس الشبكات المتاحة دون ادعاء اتصال فضائي غير موجود."
             CompatibilityTier.E_EXTERNAL_HARDWARE_REQUIRED ->
-                "No cellular modem detected; external satellite terminal or Wi-Fi backhaul is required."
+                "لا يوجد مودم خلوي مدمج؛ يعمل الجهاز فعلياً عبر Wi-Fi أو الإيثرنت أو محطة فضائية خارجية."
         }
 
         return DeviceCompatibilityReport(
@@ -136,6 +151,8 @@ class DeviceCompatibilityEngine(private val context: Context) {
             supportsNtn = supportsNtn,
             supportsAndroidSatelliteFramework = supportsAndroidSatelliteFramework,
             satelliteHardwareReported = hasTransportSatellite,
+            simStateLabel = simStateLabel,
+            mobileDataEnabled = mobileDataEnabled,
             carrierName = carrierName,
             carrierPlmn = carrierPlmn,
             supportedBandsSummary = bandsSummary,

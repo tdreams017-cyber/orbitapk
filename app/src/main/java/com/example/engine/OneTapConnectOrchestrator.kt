@@ -26,14 +26,14 @@ class OneTapConnectOrchestrator(
         onTelemetryReady: (LiveTelemetry, DeviceCompatibilityReport) -> Unit
     ) {
         val steps = mutableListOf(
-            OneTapStep(1, "Inspect Device & Modem", "Checking hardware, Android version, and modem", ConnectStepStatus.RUNNING),
-            OneTapStep(2, "Discover Networks", "Waiting", ConnectStepStatus.PENDING),
-            OneTapStep(3, "Verify Satellite Eligibility", "Waiting", ConnectStepStatus.PENDING),
-            OneTapStep(4, "Verify Auth & Security", "Waiting", ConnectStepStatus.PENDING),
-            OneTapStep(5, "Bind Best Supported Link", "Waiting", ConnectStepStatus.PENDING),
-            OneTapStep(6, "Verify Real Internet", "Waiting", ConnectStepStatus.PENDING),
-            OneTapStep(7, "Measure Link Performance", "Waiting", ConnectStepStatus.PENDING),
-            OneTapStep(8, "Publish Live Telemetry", "Waiting", ConnectStepStatus.PENDING)
+            OneTapStep(1, "فحص الجهاز والمودم", "جاري فحص العتاد وإصدار أندرويد والشريحة...", ConnectStepStatus.RUNNING),
+            OneTapStep(2, "اكتشاف الشبكات المتاحة", "في الانتظار", ConnectStepStatus.PENDING),
+            OneTapStep(3, "تقييم أهلية القمر الصناعي", "في الانتظار", ConnectStepStatus.PENDING),
+            OneTapStep(4, "التحقق من الهوية والأمان", "في الانتظار", ConnectStepStatus.PENDING),
+            OneTapStep(5, "ربط أفضل مسار فعلي", "في الانتظار", ConnectStepStatus.PENDING),
+            OneTapStep(6, "اختبار الوصول الحقيقي للإنترنت", "في الانتظار", ConnectStepStatus.PENDING),
+            OneTapStep(7, "قياس الأداء الفعلي", "في الانتظار", ConnectStepStatus.PENDING),
+            OneTapStep(8, "مزامنة القياسات السحابية", "في الانتظار", ConnectStepStatus.PENDING)
         )
 
         fun emitState(
@@ -55,137 +55,130 @@ class OneTapConnectOrchestrator(
             )
         }
 
-        emitState(headline = "Step 1/8: Inspecting device modem and OS framework...")
-        delay(120)
+        emitState(headline = "الخطوة 1/8: فحص العتاد والمودم وإطار النظام...")
+        delay(80)
         val report = compatibilityEngine.inspectDevice()
         steps[0] = steps[0].copy(
             status = ConnectStepStatus.PASSED,
-            detail = "${report.manufacturer} ${report.model} • ${report.androidVersion}"
+            detail = "${report.manufacturer} ${report.model} • ${report.androidVersion} • ${report.simStateLabel}"
         )
 
         // Step 2: Discover networks
-        steps[1] = steps[1].copy(status = ConnectStepStatus.RUNNING, detail = "Scanning active Satellite & Terrestrial transports...")
-        emitState(headline = "Step 2/8: Discovering available networks...")
-        delay(120)
+        steps[1] = steps[1].copy(status = ConnectStepStatus.RUNNING, detail = "جاري مسح الشبكات الفضائية والأرضية النشطة...")
+        emitState(headline = "الخطوة 2/8: اكتشاف الشبكات المتاحة فعلياً...")
+        delay(80)
         val baseTelemetry = fiveGEngine.readCurrentTelemetry(currentObservation)
         steps[1] = steps[1].copy(
-            status = if (currentObservation.hasInternet || preferences.simulatedSandboxEnabled) ConnectStepStatus.PASSED else ConnectStepStatus.WARNING,
+            status = if (currentObservation.hasInternet) ConnectStepStatus.PASSED else ConnectStepStatus.WARNING,
             detail = if (currentObservation.isSatelliteTransport) {
-                "Satellite NTN transport detected"
+                "تم رصد قناة قمر صناعي NTN نشطة"
             } else {
-                "Terrestrial: ${baseTelemetry.networkType.displayName} (${baseTelemetry.carrierName})"
+                val listText = currentObservation.availableTransports.joinToString(" + ").ifBlank { baseTelemetry.networkType.displayName }
+                "المسارات المرصودة: $listText (${baseTelemetry.carrierName})"
             }
         )
 
         // Step 3: Verify Satellite Eligibility
-        steps[2] = steps[2].copy(status = ConnectStepStatus.RUNNING, detail = "Evaluating Direct-to-Device eligibility...")
-        emitState(headline = "Step 3/8: Classifying device tier (${report.tier.code})...")
-        delay(120)
+        steps[2] = steps[2].copy(status = ConnectStepStatus.RUNNING, detail = "تقييم أهلية الاتصال الفضائي المباشر...")
+        emitState(headline = "الخطوة 3/8: تصنيف توافق الجهاز (الفئة ${report.tier.code})...")
+        delay(80)
         steps[2] = steps[2].copy(
             status = if (report.canActivateDirectSatellite) ConnectStepStatus.PASSED else ConnectStepStatus.WARNING,
-            detail = "Tier ${report.tier.code}: ${report.tier.label}"
+            detail = "الفئة ${report.tier.code}: ${report.tier.label}"
         )
 
         // Step 4: Auth & Security
-        steps[3] = steps[3].copy(status = ConnectStepStatus.RUNNING, detail = "Validating Google Sign-In & App Check posture...")
-        emitState(headline = "Step 4/8: Verifying authentication & TLS security...")
-        delay(100)
+        steps[3] = steps[3].copy(status = ConnectStepStatus.RUNNING, detail = "التحقق من هوية Google وأمان Firebase App Check...")
+        emitState(headline = "الخطوة 4/8: فحص التوثيق والأمان...")
+        delay(60)
         if (!isAuthenticated) {
-            steps[3] = steps[3].copy(status = ConnectStepStatus.BLOCKED, detail = "Google Sign-In required before cloud telemetry sync")
-            emitState(running = false, headline = "Authentication required to complete connection")
+            steps[3] = steps[3].copy(status = ConnectStepStatus.BLOCKED, detail = "يجب تسجيل الدخول بحساب Google لإتمام الربط والمزامنة")
+            emitState(running = false, headline = "يتطلب تسجيل الدخول لإتمام الاتصال")
             return
         }
-        steps[3] = steps[3].copy(status = ConnectStepStatus.PASSED, detail = "Google Identity & Firebase App Check verified")
+        steps[3] = steps[3].copy(status = ConnectStepStatus.PASSED, detail = "تم التحقق من هوية Google وأمان Firebase App Check")
 
-        // Step 5: Connect to supported service or request user consent for terrestrial fallback
-        steps[4] = steps[4].copy(status = ConnectStepStatus.RUNNING, detail = "Selecting optimal network link...")
-        emitState(headline = "Step 5/8: Binding optimal link...")
-        delay(120)
-
-        if (preferences.simulatedSandboxEnabled && !currentObservation.isSatelliteTransport) {
-            val simTelemetry = satelliteEngine.createSimulatedNtnTelemetry(baseTelemetry.dataUsedBytes)
-            steps[4] = steps[4].copy(status = ConnectStepStatus.WARNING, detail = "SIMULATED: Bound to LEO NTN Sandbox")
-            steps[5] = steps[5].copy(status = ConnectStepStatus.PASSED, detail = "SIMULATED reachability active")
-            steps[6] = steps[6].copy(status = ConnectStepStatus.PASSED, detail = "SIMULATED: 28.4 Mbps DL / 42 ms RTT")
-            steps[7] = steps[7].copy(status = ConnectStepStatus.PASSED, detail = "SIMULATED telemetry published")
-            onTelemetryReady(simTelemetry, report)
-            emitState(
-                running = false,
-                headline = "SIMULATED Satellite Sandbox connected (marked SIMULATED)",
-                completed = true
-            )
-            return
-        }
+        // Step 5: Real link binding or terrestrial fallback consent
+        steps[4] = steps[4].copy(
+            status = ConnectStepStatus.RUNNING,
+            detail = "جاري تنفيذ الربط الفعلي للمسار (${preferences.preferredRoutingMode.shortLabel})..."
+        )
+        emitState(headline = "الخطوة 5/8: ربط المسار الفعلي عبر نظام أندرويد...")
 
         if (!currentObservation.isSatelliteTransport && !fallbackConsentGranted && !preferences.autoFallbackWithConsent) {
             steps[4] = steps[4].copy(
                 status = ConnectStepStatus.WARNING,
-                detail = "Direct satellite unavailable; awaiting user consent for ${baseTelemetry.networkType.displayName}"
+                detail = "الاتصال الفضائي غير متاح حالياً؛ بانتظار موافقتك للاتصال عبر ${baseTelemetry.networkType.displayName}"
             )
             emitState(
                 running = false,
                 awaitingConsent = true,
                 fallbackLabel = baseTelemetry.networkType.displayName,
-                headline = "Direct Satellite unavailable. Approve fallback to ${baseTelemetry.networkType.displayName}?"
+                headline = "القمر الصناعي غير متاح؛ هل توافق على الاتصال عبر ${baseTelemetry.networkType.displayName}؟"
             )
             return
         }
 
+        val bindResult = satelliteEngine.bindPreferredTransport(preferences.preferredRoutingMode)
+        val boundObs = bindResult.observation
+        val boundTelemetry = fiveGEngine.readCurrentTelemetry(boundObs)
+
         steps[4] = steps[4].copy(
-            status = ConnectStepStatus.PASSED,
-            detail = if (currentObservation.isSatelliteTransport) {
-                "Bound to Direct-to-Device Satellite NTN"
+            status = if (bindResult.boundToRequestedTransport || boundObs.hasInternet) ConnectStepStatus.PASSED else ConnectStepStatus.WARNING,
+            detail = bindResult.message
+        )
+
+        // Step 6: Verify real DNS + HTTP 204 internet reachability
+        steps[5] = steps[5].copy(status = ConnectStepStatus.RUNNING, detail = "جاري اختبار DNS و HTTP 204 الفعلي...")
+        emitState(headline = "الخطوة 6/8: التحقق من الوصول الحقيقي للإنترنت...")
+        val (reachable, probeRtt, dnsMs) = fiveGEngine.verifyRealInternetReachability()
+        steps[5] = steps[5].copy(
+            status = if (reachable) ConnectStepStatus.PASSED else ConnectStepStatus.BLOCKED,
+            detail = if (reachable) {
+                "HTTP 204 ناجح (${probeRtt ?: 0} مللي ثانية • DNS: ${dnsMs ?: 0} مللي ثانية)"
             } else {
-                "Fallback approved: ${baseTelemetry.networkType.displayName} (${baseTelemetry.connectionSource.displayName})"
+                "لا يوجد وصول فعلي للإنترنت حالياً"
             }
         )
 
-        // Step 6: Verify real internet
-        steps[5] = steps[5].copy(status = ConnectStepStatus.RUNNING, detail = "Probing connectivitycheck.gstatic.com/generate_204...")
-        emitState(headline = "Step 6/8: Verifying real internet reachability...")
-        val (reachable, probeRtt) = fiveGEngine.verifyRealInternetReachability()
-        steps[5] = steps[5].copy(
-            status = if (reachable) ConnectStepStatus.PASSED else ConnectStepStatus.BLOCKED,
-            detail = if (reachable) "HTTP 204 verified (${probeRtt ?: 0} ms)" else "No live internet reachability detected"
-        )
-
-        // Step 7: Measure performance
-        steps[6] = steps[6].copy(status = ConnectStepStatus.RUNNING, detail = "Measuring RTT, jitter, packet loss & throughput...")
-        emitState(headline = "Step 7/8: Measuring real link performance...")
+        // Step 7: Measure real throughput & latency
+        steps[6] = steps[6].copy(status = ConnectStepStatus.RUNNING, detail = "جاري قياس سرعة التنزيل والرفع والاستجابة الفعلية...")
+        emitState(headline = "الخطوة 7/8: قياس السرعة وزمن الاستجابة الفعلي...")
         val speedResult = if (reachable) {
-            fiveGEngine.runRealSpeedAndLatencyTest()
+            fiveGEngine.runRealSpeedAndLatencyTest(preferences.dataSaverOnConstrained)
         } else {
             null
         }
         steps[6] = steps[6].copy(
             status = if (speedResult != null) ConnectStepStatus.PASSED else ConnectStepStatus.WARNING,
             detail = if (speedResult != null) {
-                "${speedResult.downloadMbps} Mbps DL • ${speedResult.latencyMs} ms RTT • ${speedResult.packetLossPercent}% loss"
+                "تنزيل ${speedResult.downloadMbps} Mbps • رفع ${speedResult.uploadMbps} Mbps • استجابة ${speedResult.latencyMs} ms"
             } else {
-                "Skipped throughput probe while offline"
+                "تم تخطي قياس السرعة لعدم توفر اتصال إنترنت"
             }
         )
 
-        // Step 8: Display status
+        // Step 8: Publish real telemetry
         val finalTelemetry = fiveGEngine.readCurrentTelemetry(
-            satelliteObs = currentObservation,
+            satelliteObs = boundObs,
             measuredDownloadMbps = speedResult?.downloadMbps,
             measuredUploadMbps = speedResult?.uploadMbps,
             measuredLatencyMs = speedResult?.latencyMs ?: probeRtt,
+            measuredDnsLatencyMs = speedResult?.dnsLatencyMs ?: dnsMs,
             measuredJitterMs = speedResult?.jitterMs,
             measuredPacketLoss = speedResult?.packetLossPercent ?: 0.0
         )
         steps[7] = steps[7].copy(
             status = ConnectStepStatus.PASSED,
-            detail = "${finalTelemetry.networkType.displayName} active • Telemetry synced"
+            detail = "${finalTelemetry.networkType.displayName} نشط • تمت المزامنة"
         )
         onTelemetryReady(finalTelemetry, report)
         emitState(
             running = false,
             headline = if (reachable) {
-                "Connected via ${finalTelemetry.networkType.displayName} (${finalTelemetry.latencyMs ?: "--"} ms)"
+                "متصل فعلياً عبر ${finalTelemetry.networkType.displayName} (${finalTelemetry.latencyMs ?: "--"} مللي ثانية)"
             } else {
-                "Device offline — terrestrial and satellite links unavailable"
+                "الجهاز غير متصل بالإنترنت — فعّل Wi-Fi أو بيانات الجوال"
             },
             completed = reachable
         )

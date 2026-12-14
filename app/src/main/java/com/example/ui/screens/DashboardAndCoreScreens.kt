@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -7,6 +11,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,6 +37,7 @@ import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.SatelliteAlt
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SettingsInputAntenna
 import androidx.compose.material.icons.filled.SignalCellularAlt
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Timer
@@ -38,12 +45,12 @@ import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -53,6 +60,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -63,18 +71,38 @@ import com.example.model.CoverageIntelligenceState
 import com.example.model.DeviceCompatibilityReport
 import com.example.model.LiveTelemetry
 import com.example.model.NetworkPreferences
+import com.example.model.NetworkRoutingMode
 import com.example.model.SatelliteProviderIntegration
 import com.example.ui.components.CompatibilityTierBadge
 import com.example.ui.components.ConnectNowHeroButton
 import com.example.ui.components.EightStepPipelineCard
 import com.example.ui.components.MetricCard
 import com.example.ui.components.SectionHeader
-import com.example.ui.components.SimulatedBanner
 import com.example.ui.theme.FiveGIndigo
 import com.example.ui.theme.OrbitalCyan
 import com.example.ui.theme.TelemetryAmber
 import com.example.ui.theme.TelemetryEmerald
 
+fun openSystemInternetPanel(context: Context) {
+    val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
+    } else {
+        Intent(Settings.ACTION_WIRELESS_SETTINGS)
+    }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(intent) }.onFailure {
+        runCatching {
+            context.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+}
+
+fun openSystemWirelessSettings(context: Context) {
+    runCatching {
+        context.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
     telemetry: LiveTelemetry,
@@ -82,11 +110,15 @@ fun HomeScreen(
     pipeline: ConnectPipelineState,
     coverage: CoverageIntelligenceState,
     preferences: NetworkPreferences,
+    isSwitchingTransport: Boolean,
     onConnectNow: () -> Unit,
+    onSelectRoutingMode: (NetworkRoutingMode) -> Unit,
     onApproveFallback: () -> Unit,
     onDismissFallback: () -> Unit,
     onNavigateRoute: (String) -> Unit
 ) {
+    val context = LocalContext.current
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -96,12 +128,12 @@ fun HomeScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(175.dp)
+                    .height(178.dp)
                     .clip(RoundedCornerShape(22.dp))
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.img_orbital_banner_1797166275374),
-                    contentDescription = "Smart Orbit LEO Constellation",
+                    contentDescription = "منظومة سمارت أوربت الفضائية",
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop
                 )
@@ -129,13 +161,12 @@ fun HomeScreen(
                         ) {
                             Text(
                                 text = when {
-                                    telemetry.isSimulated -> "SIMULATED SANDBOX"
-                                    telemetry.isSatelliteActive -> "DIRECT SATELLITE ACTIVE"
-                                    telemetry.isConnected -> "CONNECTED • ${telemetry.networkType.displayName}"
-                                    else -> "DISCONNECTED"
+                                    telemetry.isSatelliteActive -> "قمر صناعي مباشر نشط"
+                                    telemetry.isConnected -> "متصل فعلياً • ${telemetry.networkType.displayName}"
+                                    else -> "غير متصل"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (telemetry.isSimulated) TelemetryAmber else if (telemetry.isConnected) TelemetryEmerald else TelemetryAmber,
+                                color = if (telemetry.isConnected) TelemetryEmerald else TelemetryAmber,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
@@ -144,7 +175,7 @@ fun HomeScreen(
                             shape = RoundedCornerShape(50)
                         ) {
                             Text(
-                                text = "FREE SPONSORED",
+                                text = "مجاني بدون اشتراك",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = OrbitalCyan,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -153,7 +184,7 @@ fun HomeScreen(
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "SMART ORBIT INTERNET",
+                        text = "سمارت أوربت للإنترنت",
                         style = MaterialTheme.typography.headlineMedium,
                         color = Color.White,
                         fontWeight = FontWeight.Bold
@@ -167,18 +198,70 @@ fun HomeScreen(
             }
         }
 
-        if (telemetry.isSimulated) {
-            item { SimulatedBanner() }
-        }
-
         item {
             ConnectNowHeroButton(
                 isRunning = pipeline.isRunning,
                 isConnected = telemetry.isConnected,
-                isSimulated = telemetry.isSimulated,
-                arabicLabels = preferences.arabicLabelsEnabled,
                 onClick = onConnectNow
             )
+        }
+
+        // Real Android Transport Routing & System Panel Control
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "التحكم الفعلي بمسار الشبكة",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        OutlinedButton(
+                            onClick = { openSystemInternetPanel(context) },
+                            modifier = Modifier.testTag("open_system_internet_panel")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.SettingsInputAntenna,
+                                contentDescription = "لوحة الإنترنت بالنظام",
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("إعدادات الشبكة")
+                        }
+                    }
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        NetworkRoutingMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = preferences.preferredRoutingMode == mode,
+                                enabled = !isSwitchingTransport,
+                                onClick = { onSelectRoutingMode(mode) },
+                                label = { Text(mode.shortLabel) },
+                                modifier = Modifier.testTag("route_chip_${mode.name}")
+                            )
+                        }
+                    }
+
+                    val activeTransportsText = telemetry.availableTransports
+                        .joinToString(" • ")
+                        .ifBlank { "لا توجد واجهات نشطة حالياً" }
+                    Text(
+                        text = "المسارات المكتشفة: $activeTransportsText | الواجهة المربوطة: ${telemetry.interfaceName}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
         }
 
         if (pipeline.awaitingFallbackConsent) {
@@ -189,13 +272,13 @@ fun HomeScreen(
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
-                            text = "Direct Satellite Unavailable — Approve Fallback?",
+                            text = "القمر الصناعي المباشر غير متاح — تأكيد الاتصال الأرضي؟",
                             style = MaterialTheme.typography.titleMedium,
                             color = TelemetryAmber
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Your device is classified Tier ${compatibility.tier.code} (${compatibility.tier.label}). Connect via ${pipeline.fallbackCandidateLabel ?: "available terrestrial network"} instead?",
+                            text = "جهازك مصنّف في الفئة ${compatibility.tier.code} (${compatibility.tier.label}). هل تريد ربط الاتصال عبر ${pipeline.fallbackCandidateLabel ?: "الشبكة الأرضية المتاحة"} الآن؟",
                             style = MaterialTheme.typography.bodyMedium
                         )
                         Spacer(modifier = Modifier.height(12.dp))
@@ -204,10 +287,10 @@ fun HomeScreen(
                                 onClick = onApproveFallback,
                                 modifier = Modifier.testTag("approve_fallback_button")
                             ) {
-                                Text("Approve & Connect")
+                                Text("موافقة واتصال")
                             }
                             OutlinedButton(onClick = onDismissFallback) {
-                                Text("Cancel")
+                                Text("إلغاء")
                             }
                         }
                     }
@@ -221,8 +304,8 @@ fun HomeScreen(
 
         item {
             SectionHeader(
-                overline = if (preferences.arabicLabelsEnabled) "القياس المباشر" else "LIVE LINK TELEMETRY",
-                title = if (preferences.arabicLabelsEnabled) "حالة الشبكة والأداء" else "Real-Time Telemetry"
+                overline = "القياسات الفعلية المباشرة",
+                title = "حالة الشبكة والأداء الحقيقي"
             )
         }
 
@@ -230,15 +313,15 @@ fun HomeScreen(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     MetricCard(
-                        title = "CONNECTION",
-                        value = if (telemetry.isConnected) "Online" else "Offline",
+                        title = "حالة الاتصال",
+                        value = if (telemetry.isConnected) "متصل" else "غير متصل",
                         subtitle = telemetry.connectionSource.displayName,
                         icon = Icons.Filled.CloudDone,
                         accent = if (telemetry.isConnected) TelemetryEmerald else TelemetryAmber,
                         modifier = Modifier.weight(1f)
                     )
                     MetricCard(
-                        title = "NETWORK TYPE",
+                        title = "نوع الشبكة",
                         value = telemetry.networkType.displayName,
                         subtitle = telemetry.carrierName,
                         icon = Icons.Filled.CellTower,
@@ -248,17 +331,17 @@ fun HomeScreen(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     MetricCard(
-                        title = "DOWNLOAD",
+                        title = "سرعة التنزيل",
                         value = "${telemetry.downloadMbps} Mbps",
-                        subtitle = "Measured / Link Cap",
+                        subtitle = "قياس فعلي / سعة الرابط",
                         icon = Icons.Filled.Download,
                         accent = OrbitalCyan,
                         modifier = Modifier.weight(1f)
                     )
                     MetricCard(
-                        title = "UPLOAD",
+                        title = "سرعة الرفع",
                         value = "${telemetry.uploadMbps} Mbps",
-                        subtitle = "Uplink Estimate",
+                        subtitle = "قياس الرفع الفعلي",
                         icon = Icons.Filled.Upload,
                         accent = FiveGIndigo,
                         modifier = Modifier.weight(1f)
@@ -266,17 +349,17 @@ fun HomeScreen(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     MetricCard(
-                        title = "LATENCY",
+                        title = "زمن الاستجابة",
                         value = telemetry.latencyMs?.let { "$it ms" } ?: "-- ms",
-                        subtitle = "Loss: ${telemetry.packetLossPercent}%",
+                        subtitle = "DNS: ${telemetry.dnsLatencyMs ?: "--"} ms • فقدان: ${telemetry.packetLossPercent}%",
                         icon = Icons.Filled.Timer,
                         accent = TelemetryEmerald,
                         modifier = Modifier.weight(1f)
                     )
                     MetricCard(
-                        title = "SIGNAL",
+                        title = "قوة الإشارة",
                         value = telemetry.signalQualityLabel,
-                        subtitle = telemetry.signalDbm?.let { "$it dBm (${telemetry.signalLevelBars}/4)" } ?: "No RF lock",
+                        subtitle = telemetry.signalDbm?.let { "$it dBm (${telemetry.signalLevelBars}/4)" } ?: "لا توجد قراءة RF",
                         icon = Icons.Filled.SignalCellularAlt,
                         accent = OrbitalCyan,
                         modifier = Modifier.weight(1f)
@@ -284,20 +367,16 @@ fun HomeScreen(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     MetricCard(
-                        title = "SATELLITE",
-                        value = when {
-                            telemetry.isSimulated -> "SIMULATED"
-                            telemetry.isSatelliteActive -> "Active NTN"
-                            else -> "Tier ${compatibility.tier.code}"
-                        },
+                        title = "القمر الصناعي",
+                        value = if (telemetry.isSatelliteActive) "NTN نشط" else "الفئة ${compatibility.tier.code}",
                         subtitle = compatibility.tier.label,
                         icon = Icons.Filled.SatelliteAlt,
                         accent = if (telemetry.isSatelliteActive) TelemetryEmerald else TelemetryAmber,
                         modifier = Modifier.weight(1f)
                     )
                     MetricCard(
-                        title = "5G STATUS",
-                        value = if (telemetry.is5gVerified) "Verified 5G" else "Not 5G",
+                        title = "حالة 5G",
+                        value = if (telemetry.is5gVerified) "5G موثّق" else "غير نشط",
                         subtitle = telemetry.activeRadioDetail,
                         icon = Icons.Filled.NetworkCheck,
                         accent = if (telemetry.is5gVerified) TelemetryEmerald else FiveGIndigo,
@@ -306,16 +385,16 @@ fun HomeScreen(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     MetricCard(
-                        title = "DATA USAGE",
+                        title = "استهلاك التطبيق",
                         value = formatBytes(telemetry.dataUsedBytes),
-                        subtitle = if (telemetry.isBandwidthConstrained) "Constrained Profile" else "Standard Profile",
+                        subtitle = if (telemetry.isBandwidthConstrained) "وضع نطاق مقيد" else "وضع قياسي",
                         icon = Icons.Filled.DataUsage,
                         accent = OrbitalCyan,
                         modifier = Modifier.weight(1f)
                     )
                     MetricCard(
-                        title = "COVERAGE",
-                        value = if (coverage.hasLocationPermission) "Positioned" else "Sector Ready",
+                        title = "التغطية والموقع",
+                        value = if (coverage.hasLocationPermission) "محدّد" else "يتطلب إذن",
                         subtitle = coverage.areaLabel,
                         icon = Icons.Filled.Map,
                         accent = TelemetryEmerald,
@@ -329,22 +408,22 @@ fun HomeScreen(
 
         item {
             SectionHeader(
-                overline = "PLATFORM MODULES (10/10)",
-                title = "All Command Centers"
+                overline = "وحدات المنصة (10/10)",
+                title = "مراكز التحكم والأدوات"
             )
         }
 
         item {
             val modules = listOf(
-                Triple("satellites", "Satellites & NTN", Icons.Filled.SatelliteAlt),
-                Triple("fiveg", "ORBIT 5G Engine", Icons.Filled.NetworkCheck),
-                Triple("ai", "Orbit AI Manager", Icons.Filled.AutoAwesome),
-                Triple("coverage", "Coverage Map", Icons.Filled.Map),
-                Triple("speedtest", "Speed Test", Icons.Filled.Speed),
-                Triple("devices", "Device Audit", Icons.Filled.Devices),
-                Triple("logs", "Connection Logs", Icons.Filled.History),
-                Triple("settings", "Network Settings", Icons.Filled.Settings),
-                Triple("account", "Account & Security", Icons.Filled.Security)
+                Triple("satellites", "الأقمار و NTN", Icons.Filled.SatelliteAlt),
+                Triple("fiveg", "محرك 5G", Icons.Filled.NetworkCheck),
+                Triple("ai", "مدير الذكاء AI", Icons.Filled.AutoAwesome),
+                Triple("coverage", "خريطة التغطية", Icons.Filled.Map),
+                Triple("speedtest", "اختبار السرعة", Icons.Filled.Speed),
+                Triple("devices", "فحص الجهاز", Icons.Filled.Devices),
+                Triple("logs", "سجل الاتصالات", Icons.Filled.History),
+                Triple("settings", "إعدادات الشبكة", Icons.Filled.Settings),
+                Triple("account", "الحساب والأمان", Icons.Filled.Security)
             )
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 modules.chunked(3).forEach { rowItems ->
@@ -356,6 +435,7 @@ fun HomeScreen(
                             QuickModuleTile(
                                 label = label,
                                 icon = icon,
+                                route = route,
                                 onClick = { onNavigateRoute(route) },
                                 modifier = Modifier.weight(1f)
                             )
@@ -371,6 +451,7 @@ fun HomeScreen(
 private fun QuickModuleTile(
     label: String,
     icon: ImageVector,
+    route: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -378,7 +459,7 @@ private fun QuickModuleTile(
         modifier = modifier
             .height(82.dp)
             .clickable(onClick = onClick)
-            .testTag("nav_tile_$label"),
+            .testTag("nav_tile_$route"),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
@@ -411,9 +492,11 @@ fun SatelliteScreen(
     telemetry: LiveTelemetry,
     compatibility: DeviceCompatibilityReport,
     providers: List<SatelliteProviderIntegration>,
-    simulatedEnabled: Boolean,
-    onToggleSimulated: (Boolean) -> Unit
+    isSwitchingTransport: Boolean,
+    onRequestSatelliteLink: () -> Unit
 ) {
+    val context = LocalContext.current
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -421,14 +504,10 @@ fun SatelliteScreen(
     ) {
         item {
             SectionHeader(
-                overline = "SATELLITE CONNECTIVITY ENGINE",
-                title = "Direct-to-Device & 3GPP NTN",
-                subtitle = "Genuine Android Satellite Framework inspection with carrier-ready adapter interfaces."
+                overline = "محرك الاتصال الفضائي",
+                title = "الاتصال المباشر بالأقمار و 3GPP NTN",
+                subtitle = "فحص حقيقي لإطار أندرويد للأقمار الصناعية ومحاولة الربط الفعلي بقناة TRANSPORT_SATELLITE."
             )
-        }
-
-        if (telemetry.isSimulated) {
-            item { SimulatedBanner() }
         }
 
         item {
@@ -439,7 +518,7 @@ fun SatelliteScreen(
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     CompatibilityTierBadge(tier = compatibility.tier)
                     Text(
-                        text = "Handover State: ${telemetry.handoverState.label}",
+                        text = "حالة التسليم الفضائي: ${telemetry.handoverState.label}",
                         style = MaterialTheme.typography.titleMedium
                     )
                     Text(
@@ -453,7 +532,7 @@ fun SatelliteScreen(
                             shape = MaterialTheme.shapes.small
                         ) {
                             Text(
-                                text = "Direct Satellite Internet Activation is hidden/locked because this device reports Tier ${compatibility.tier.code} (${compatibility.tier.label}). No synthetic satellite connection will be claimed.",
+                                text = "تم قفل ادعاء الاتصال الفضائي المباشر لأن هذا الجهاز في الفئة ${compatibility.tier.code} (${compatibility.tier.label}). يتم استخدام الشبكات الفعلية المتاحة فقط.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = TelemetryAmber,
                                 modifier = Modifier.padding(12.dp)
@@ -465,11 +544,24 @@ fun SatelliteScreen(
                             shape = MaterialTheme.shapes.small
                         ) {
                             Text(
-                                text = "Direct Satellite Transport Active via Android Satellite Framework.",
+                                text = "قناة النقل الفضائي المباشر نشطة فعلياً عبر إطار أندرويد.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = TelemetryEmerald,
                                 modifier = Modifier.padding(12.dp)
                             )
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = onRequestSatelliteLink,
+                            enabled = !isSwitchingTransport,
+                            modifier = Modifier.testTag("request_satellite_link_button")
+                        ) {
+                            Text(if (isSwitchingTransport) "جاري الفحص..." else "محاولة ربط القمر الصناعي")
+                        }
+                        OutlinedButton(onClick = { openSystemWirelessSettings(context) }) {
+                            Text("إعدادات الشريحة والشبكة")
                         }
                     }
                 }
@@ -477,43 +569,9 @@ fun SatelliteScreen(
         }
 
         item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                border = BorderStroke(1.dp, TelemetryAmber.copy(alpha = 0.5f))
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "SIMULATED LEO NTN Sandbox",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = TelemetryAmber
-                        )
-                        Text(
-                            text = "Enable isolated test harness for handover and constrained NTN testing (all records tagged SIMULATED).",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Switch(
-                        checked = simulatedEnabled,
-                        onCheckedChange = onToggleSimulated,
-                        modifier = Modifier.testTag("satellite_simulated_switch")
-                    )
-                }
-            }
-        }
-
-        item {
             SectionHeader(
-                overline = "PROVIDER INTEGRATION ADAPTERS",
-                title = "Space & Carrier Interfaces"
+                overline = "موفرو الشبكات الفضائية",
+                title = "واجهات التكامل مع المشغّلين والفضاء"
             )
         }
 
@@ -539,7 +597,7 @@ fun SatelliteScreen(
                             shape = RoundedCornerShape(50)
                         ) {
                             Text(
-                                text = if (provider.isLiveConnected) "LIVE" else if (provider.requiresOfficialCredentials) "ADAPTER READY" else "OS API",
+                                text = if (provider.isLiveConnected) "متصل الآن" else if (provider.requiresOfficialCredentials) "بانتظار المشغّل" else "واجهة النظام",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (provider.isLiveConnected) TelemetryEmerald else OrbitalCyan,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -547,12 +605,12 @@ fun SatelliteScreen(
                         }
                     }
                     Text(
-                        text = "Tech: ${provider.technology}",
+                        text = "التقنية: ${provider.technology}",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = "Status: ${provider.statusLabel}",
+                        text = "الحالة: ${provider.statusLabel}",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -573,6 +631,8 @@ fun FiveGScreen(
     compatibility: DeviceCompatibilityReport,
     onRunProbe: () -> Unit
 ) {
+    val context = LocalContext.current
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -580,14 +640,10 @@ fun FiveGScreen(
     ) {
         item {
             SectionHeader(
-                overline = "ORBIT 5G ENGINE",
-                title = "5G NTN & Terrestrial Performance",
-                subtitle = "Strict network verification — 5G is displayed only when confirmed by Android Telephony APIs."
+                overline = "محرك الجيل الخامس ORBIT 5G",
+                title = "أداء 5G والتشخيص الفعلي للشبكة",
+                subtitle = "رصد حقيقي لإشارة الجوال والـ Wi-Fi وخصائص LinkProperties وDNS الفعلية على الهاتف."
             )
-        }
-
-        if (telemetry.isSimulated) {
-            item { SimulatedBanner() }
         }
 
         item {
@@ -600,26 +656,40 @@ fun FiveGScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = if (telemetry.is5gVerified) "VERIFIED 5G ACTIVE" else "CURRENT LINK: ${telemetry.networkType.displayName}",
+                        text = if (telemetry.is5gVerified) "اتصال 5G موثّق نشط" else "الشبكة النشطة: ${telemetry.networkType.displayName}",
                         style = MaterialTheme.typography.titleLarge,
                         color = if (telemetry.is5gVerified) TelemetryEmerald else OrbitalCyan
                     )
                     Text(
-                        text = "5G Hardware Support: ${if (compatibility.supports5gHardware) "Supported" else "Not Reported"} • NTN Support: ${if (compatibility.supportsNtn) "Capable" else "Terrestrial Only"}",
+                        text = "دعم مودم 5G: ${if (compatibility.supports5gHardware) "مدعوم" else "غير متوفر"} • قابلية NTN: ${if (compatibility.supportsNtn) "مدعوم بالنظام" else "أرضي فقط"}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Text(
-                        text = "Radio Detail: ${telemetry.activeRadioDetail}",
+                        text = "تفاصيل الراديو: ${telemetry.activeRadioDetail}",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
-                    Button(
-                        onClick = onRunProbe,
-                        modifier = Modifier.testTag("fiveg_probe_button")
-                    ) {
-                        Text("Measure RTT & Packet Loss")
+                    Text(
+                        text = "واجهة الشبكة: ${telemetry.interfaceName} • IP المحلي: ${telemetry.localIpAddress} • MTU: ${telemetry.mtu ?: "--"}",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        text = "خوادم DNS: ${telemetry.dnsServers.joinToString("، ").ifBlank { "غير متاح" }} (${telemetry.privateDnsStatus})",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = onRunProbe,
+                            modifier = Modifier.testTag("fiveg_probe_button")
+                        ) {
+                            Text("قياس السرعة وفقدان الحزم")
+                        }
+                        OutlinedButton(onClick = { openSystemInternetPanel(context) }) {
+                            Text("إعدادات الاتصال")
+                        }
                     }
                 }
             }
@@ -629,17 +699,17 @@ fun FiveGScreen(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     MetricCard(
-                        title = "LATENCY (RTT)",
+                        title = "زمن الاستجابة (RTT)",
                         value = telemetry.latencyMs?.let { "$it ms" } ?: "-- ms",
-                        subtitle = "Target 5G: < 25 ms",
+                        subtitle = "DNS: ${telemetry.dnsLatencyMs ?: "--"} ms",
                         icon = Icons.Filled.Timer,
                         accent = OrbitalCyan,
                         modifier = Modifier.weight(1f)
                     )
                     MetricCard(
-                        title = "JITTER",
+                        title = "التذبذب (Jitter)",
                         value = telemetry.jitterMs?.let { "$it ms" } ?: "-- ms",
-                        subtitle = "Packet variance",
+                        subtitle = "تباين الحزم الفعلي",
                         icon = Icons.Filled.NetworkCheck,
                         accent = FiveGIndigo,
                         modifier = Modifier.weight(1f)
@@ -647,17 +717,17 @@ fun FiveGScreen(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     MetricCard(
-                        title = "PACKET LOSS",
+                        title = "فقدان الحزم",
                         value = "${telemetry.packetLossPercent}%",
-                        subtitle = "4-probe HTTP 204 burst",
+                        subtitle = "اختبار 4 حزم HTTP 204",
                         icon = Icons.Filled.SignalCellularAlt,
                         accent = if (telemetry.packetLossPercent == 0.0) TelemetryEmerald else TelemetryAmber,
                         modifier = Modifier.weight(1f)
                     )
                     MetricCard(
-                        title = "LINK CAPACITY",
+                        title = "السرعة الفعلية",
                         value = "${telemetry.downloadMbps} Mbps",
-                        subtitle = "UL: ${telemetry.uploadMbps} Mbps",
+                        subtitle = "الرفع: ${telemetry.uploadMbps} Mbps",
                         icon = Icons.Filled.Speed,
                         accent = TelemetryEmerald,
                         modifier = Modifier.weight(1f)
@@ -669,8 +739,8 @@ fun FiveGScreen(
 }
 
 private fun formatBytes(bytes: Long): String {
-    if (bytes <= 0L) return "0 KB"
+    if (bytes <= 0L) return "0 ك.ب"
     val kb = bytes / 1024.0
     val mb = kb / 1024.0
-    return if (mb >= 1.0) "%.2f MB".format(mb) else "%.0f KB".format(kb)
+    return if (mb >= 1.0) "%.2f م.ب".format(mb) else "%.0f ك.ب".format(kb)
 }

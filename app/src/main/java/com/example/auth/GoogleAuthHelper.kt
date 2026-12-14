@@ -87,13 +87,13 @@ fun onGoogleSignInClicked(
     onAuthCancelled: () -> Unit = {}
 ) {
     val activity = context.findActivity() ?: run {
-        onAuthError("Unable to launch Google Sign-In without an Activity context")
+        onAuthError("تعذر تشغيل تسجيل الدخول بحساب Google بدون سياق نشاط صالح")
         return
     }
     val clientId = try {
         context.getString(R.string.default_web_client_id)
     } catch (_: Exception) {
-        onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
+        onAuthError("إعدادات تسجيل الدخول بحساب Google غير مكتملة: default_web_client_id مفقود")
         return
     }
 
@@ -110,7 +110,7 @@ fun onGoogleSignInClicked(
                 Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
                 onAuthSuccess()
             } else {
-                onAuthError("Unexpected credential type returned by Credential Manager")
+                onAuthError("نوع بيانات الاعتماد المُعاد من Credential Manager غير متوقع")
             }
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
@@ -119,7 +119,7 @@ fun onGoogleSignInClicked(
             throw e
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Google Sign-In failed")
+            onAuthError(e.localizedMessage ?: "فشل تسجيل الدخول بحساب Google")
         }
     }
 }

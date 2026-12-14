@@ -76,6 +76,7 @@ import com.example.engine.OneTapConnectOrchestrator
 import com.example.engine.compatibility.DeviceCompatibilityEngine
 import com.example.engine.fiveg.Orbit5gEngine
 import com.example.engine.satellite.SatelliteConnectivityEngine
+import com.example.model.NetworkRoutingMode
 import com.example.ui.screens.AccountScreen
 import com.example.ui.screens.AiManagerScreen
 import com.example.ui.screens.AuthScreen
@@ -115,16 +116,16 @@ data class OrbitNavDestination(
 )
 
 val ALL_ORBIT_DESTINATIONS = listOf(
-    OrbitNavDestination(OrbitRoutes.HOME, "Home", Icons.Filled.Home, isPrimaryBar = true),
-    OrbitNavDestination(OrbitRoutes.SATELLITES, "Satellites", Icons.Filled.SatelliteAlt, isPrimaryBar = true),
-    OrbitNavDestination(OrbitRoutes.FIVE_G, "5G Engine", Icons.Filled.NetworkCheck, isPrimaryBar = true),
-    OrbitNavDestination(OrbitRoutes.AI, "Orbit AI", Icons.Filled.AutoAwesome, isPrimaryBar = true),
-    OrbitNavDestination(OrbitRoutes.COVERAGE, "Coverage", Icons.Filled.Map),
-    OrbitNavDestination(OrbitRoutes.SPEED_TEST, "Speed Test", Icons.Filled.Speed),
-    OrbitNavDestination(OrbitRoutes.DEVICES, "Devices", Icons.Filled.Devices),
-    OrbitNavDestination(OrbitRoutes.LOGS, "Logs", Icons.Filled.History),
-    OrbitNavDestination(OrbitRoutes.SETTINGS, "Settings", Icons.Filled.Settings),
-    OrbitNavDestination(OrbitRoutes.ACCOUNT, "Account", Icons.Filled.Security, isPrimaryBar = true)
+    OrbitNavDestination(OrbitRoutes.HOME, "الرئيسية", Icons.Filled.Home, isPrimaryBar = true),
+    OrbitNavDestination(OrbitRoutes.SATELLITES, "الأقمار", Icons.Filled.SatelliteAlt, isPrimaryBar = true),
+    OrbitNavDestination(OrbitRoutes.FIVE_G, "محرك 5G", Icons.Filled.NetworkCheck, isPrimaryBar = true),
+    OrbitNavDestination(OrbitRoutes.AI, "الذكاء AI", Icons.Filled.AutoAwesome, isPrimaryBar = true),
+    OrbitNavDestination(OrbitRoutes.COVERAGE, "التغطية", Icons.Filled.Map),
+    OrbitNavDestination(OrbitRoutes.SPEED_TEST, "السرعة", Icons.Filled.Speed),
+    OrbitNavDestination(OrbitRoutes.DEVICES, "الأجهزة", Icons.Filled.Devices),
+    OrbitNavDestination(OrbitRoutes.LOGS, "السجلات", Icons.Filled.History),
+    OrbitNavDestination(OrbitRoutes.SETTINGS, "الإعدادات", Icons.Filled.Settings),
+    OrbitNavDestination(OrbitRoutes.ACCOUNT, "الحساب", Icons.Filled.Security, isPrimaryBar = true)
 )
 
 @Composable
@@ -149,7 +150,7 @@ fun SmartOrbitApp() {
             AuthenticatedOrbitShell(
                 currentUserId = user.uid,
                 userEmail = user.email,
-                userDisplayName = user.displayName ?: "Orbit Pilot"
+                userDisplayName = user.displayName ?: "مشغّل سمارت أوربت"
             )
         }
     }
@@ -201,6 +202,7 @@ private fun AuthenticatedOrbitShell(
     val connectPipeline by viewModel.connectPipeline.collectAsStateWithLifecycle()
     val speedResult by viewModel.speedTestState.collectAsStateWithLifecycle()
     val isRunningSpeed by viewModel.isRunningSpeedTest.collectAsStateWithLifecycle()
+    val isSwitchingTransport by viewModel.isSwitchingTransport.collectAsStateWithLifecycle()
     val aiAnalysisState by viewModel.aiAnalysisState.collectAsStateWithLifecycle()
     val aiChatState by viewModel.aiChatState.collectAsStateWithLifecycle()
     val coverageState by viewModel.coverageState.collectAsStateWithLifecycle()
@@ -245,7 +247,7 @@ private fun AuthenticatedOrbitShell(
                         TopAppBar(
                             title = {
                                 Text(
-                                    text = "SMART ORBIT",
+                                    text = "سمارت أوربت",
                                     style = MaterialTheme.typography.titleLarge
                                 )
                             },
@@ -321,7 +323,9 @@ private fun AuthenticatedOrbitShell(
                                     pipeline = connectPipeline,
                                     coverage = coverageState,
                                     preferences = preferences,
+                                    isSwitchingTransport = isSwitchingTransport,
                                     onConnectNow = { viewModel.onConnectNowClicked() },
+                                    onSelectRoutingMode = viewModel::selectRoutingMode,
                                     onApproveFallback = { viewModel.approveFallbackAndConnect() },
                                     onDismissFallback = { viewModel.dismissFallbackConsent() },
                                     onNavigateRoute = ::navigateTo
@@ -332,8 +336,10 @@ private fun AuthenticatedOrbitShell(
                                     telemetry = telemetry,
                                     compatibility = compatibility,
                                     providers = providers,
-                                    simulatedEnabled = preferences.simulatedSandboxEnabled,
-                                    onToggleSimulated = viewModel::toggleSimulatedSandbox
+                                    isSwitchingTransport = isSwitchingTransport,
+                                    onRequestSatelliteLink = {
+                                        viewModel.selectRoutingMode(NetworkRoutingMode.SATELLITE_CONSTRAINED)
+                                    }
                                 )
                             }
                             composable(OrbitRoutes.FIVE_G) {
@@ -345,7 +351,6 @@ private fun AuthenticatedOrbitShell(
                             }
                             composable(OrbitRoutes.AI) {
                                 AiManagerScreen(
-                                    telemetry = telemetry,
                                     aiAnalysisState = aiAnalysisState,
                                     aiChatState = aiChatState,
                                     savedReports = aiReportsState,
@@ -387,9 +392,7 @@ private fun AuthenticatedOrbitShell(
                                     onToggleBatteryConservation = viewModel::toggleBatteryConservation,
                                     onToggleAutoFallback = viewModel::toggleAutoFallbackConsent,
                                     onToggleAnonymize = viewModel::toggleAnonymizeTelemetry,
-                                    onToggleSimulated = viewModel::toggleSimulatedSandbox,
-                                    onToggleDarkTheme = viewModel::toggleDarkTheme,
-                                    onToggleArabicLabels = viewModel::toggleArabicLabels
+                                    onToggleDarkTheme = viewModel::toggleDarkTheme
                                 )
                             }
                             composable(OrbitRoutes.ACCOUNT) {

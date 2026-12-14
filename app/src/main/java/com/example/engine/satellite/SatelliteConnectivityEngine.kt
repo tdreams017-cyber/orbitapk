@@ -2,6 +2,7 @@ package com.example.engine.satellite
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
@@ -9,20 +10,55 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import com.example.model.ConnectionSource
 import com.example.model.HandoverState
-import com.example.model.LiveTelemetry
-import com.example.model.NetworkType
+import com.example.model.NetworkRoutingMode
 import com.example.model.SatelliteProviderId
 import com.example.model.SatelliteProviderIntegration
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+data class TransportBindResult(
+    val success: Boolean,
+    val boundToRequestedTransport: Boolean,
+    val activeMode: NetworkRoutingMode,
+    val message: String,
+    val observation: SatelliteLinkObservation
+)
+
+data class SatelliteLinkObservation(
+    val hasInternet: Boolean,
+    val isValidated: Boolean,
+    val isSatelliteTransport: Boolean,
+    val isBandwidthConstrained: Boolean,
+    val isMetered: Boolean,
+    val downstreamKbps: Int,
+    val upstreamKbps: Int,
+    val handoverState: HandoverState,
+    val signalStrengthDbm: Int? = null,
+    val interfaceName: String = "—",
+    val localIpAddress: String = "—",
+    val dnsServers: List<String> = emptyList(),
+    val privateDnsStatus: String = "قياسي",
+    val mtu: Int? = null,
+    val availableTransports: List<String> = emptyList(),
+    val activeRouteMode: NetworkRoutingMode = NetworkRoutingMode.AUTO
+)
 
 class SatelliteConnectivityEngine(private val context: Context) {
 
     private val connectivityManager =
         context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+
+    @Volatile
+    private var activeBoundNetworkCallback: ConnectivityManager.NetworkCallback? = null
+
+    @Volatile
+    private var currentRoutingMode: NetworkRoutingMode = NetworkRoutingMode.AUTO
 
     fun getProviderIntegrations(
         carrierName: String,
@@ -31,47 +67,47 @@ class SatelliteConnectivityEngine(private val context: Context) {
     ): List<SatelliteProviderIntegration> = listOf(
         SatelliteProviderIntegration(
             id = SatelliteProviderId.ANDROID_SATELLITE_OS,
-            name = "Android Satellite Framework & Constrained NTN",
+            name = "إطار أندرويد للأقمار الصناعية (Android Satellite OS)",
             technology = "TRANSPORT_SATELLITE / PROPERTY_SATELLITE_DATA_OPTIMIZED",
-            partnershipModel = "Google Android OS Platform API (API 35+)",
+            partnershipModel = "واجهة نظام أندرويد الرسمية (API 35+)",
             statusLabel = when {
-                hasLiveSatelliteTransport -> "Live Satellite Transport Active"
-                supportsAndroidSatelliteFramework -> "OS Framework Ready (No Active Satellite Modem Link)"
-                else -> "Requires Android 15+ (API 35+)"
+                hasLiveSatelliteTransport -> "الاتصال الفضائي المباشر نشط الآن"
+                supportsAndroidSatelliteFramework -> "إطار النظام جاهز (لا توجد إشارة قمر صناعي نشطة حالياً)"
+                else -> "يتطلب نظام أندرويد 15 (API 35) أو أحدث"
             },
             requiresOfficialCredentials = false,
             isLiveConnected = hasLiveSatelliteTransport,
-            integrationNotes = "Real ConnectivityManager constrained-network callback active; manifest self-identified for satellite data optimization."
+            integrationNotes = "مراقب الشبكات المقيدة ConnectivityManager يعمل فعلياً؛ والتطبيق معرّف في النظام لاستقبال بيانات القمر الصناعي."
         ),
         SatelliteProviderIntegration(
             id = SatelliteProviderId.AST_SPACEMOBILE,
-            name = "AST SpaceMobile Direct-to-Device",
-            technology = "3GPP Band n5/n25/n66 Cellular Broadband from LEO",
-            partnershipModel = "MNO Spectrum Sharing & Google Strategic Investment",
-            statusLabel = "Adapter Ready — Carrier Roaming Provisioning Required",
+            name = "AST SpaceMobile للاتصال المباشر بالهاتف",
+            technology = "نطاقات 3GPP الخلوية من المدار المنخفض (LEO)",
+            partnershipModel = "مشاركة طيف مشغّلي الاتصالات وشراكة Google",
+            statusLabel = "المحول جاهز — يتطلب تفعيل تجوال المشغّل ($carrierName)",
             requiresOfficialCredentials = true,
             isLiveConnected = false,
-            integrationNotes = "Unmodified smartphone 4G/5G baseband compatible via partner MNO ($carrierName). No synthetic link fabricated."
+            integrationNotes = "متوافق مع الهواتف القياسية 4G/5G عبر مشغّل الاتصالات الداعم للتجوال الفضائي."
         ),
         SatelliteProviderIntegration(
             id = SatelliteProviderId.STARLINK_D2C,
             name = "Starlink Direct-to-Cell",
-            technology = "LEO eNodeB/gNodeB in Space (LTE/5G PCS Spectrum)",
-            partnershipModel = "Carrier Roaming Partner Agreement",
-            statusLabel = "Adapter Ready — Operator Entitlement Required",
+            technology = "أبراج LTE / 5G مدارية في الفضاء",
+            partnershipModel = "اتفاقية تجوال مع مشغّل الاتصالات المحلي",
+            statusLabel = "المحول جاهز — يتطلب صلاحية الشريحة من المشغّل",
             requiresOfficialCredentials = true,
             isLiveConnected = false,
-            integrationNotes = "Requires MNO roaming agreement and SIM entitlement for Direct-to-Cell handoff."
+            integrationNotes = "يتطلب تفعيل خدمة Direct-to-Cell على شريحة SIM من المشغّل المزود."
         ),
         SatelliteProviderIntegration(
             id = SatelliteProviderId.CARRIER_3GPP_NTN,
-            name = "3GPP Rel-17 / Rel-18 NTN Gateway",
-            technology = "5G NR-NTN / NB-IoT NTN Regenerated Payload",
-            partnershipModel = "Telecom Operator + Cloud 5GC Interconnect",
-            statusLabel = "Standby — Awaiting PLMN NTN Core",
+            name = "بوابة الجيل الخامس الفضائية (3GPP Rel-17 / Rel-18 NTN)",
+            technology = "5G NR-NTN / NB-IoT NTN",
+            partnershipModel = "ربط شبكة المشغّل الأساسية مع السحابة",
+            statusLabel = "في وضع الاستعداد — بانتظار شبكة PLMN NTN",
             requiresOfficialCredentials = true,
             isLiveConnected = false,
-            integrationNotes = "Cloud Core / UPF handover adapter configured for Google Cloud Run control plane."
+            integrationNotes = "واجهة ربط مسارات التسليم بين الأبراج الأرضية والأقمار الصناعية."
         )
     )
 
@@ -79,29 +115,32 @@ class SatelliteConnectivityEngine(private val context: Context) {
         val mainHandler = Handler(Looper.getMainLooper())
         val request = buildConstrainedAwareNetworkRequest()
 
+        fun emitCurrentSnapshot(overrideNetwork: Network? = null, overrideCaps: NetworkCapabilities? = null) {
+            val targetNet = overrideNetwork ?: connectivityManager.boundNetworkForProcess ?: connectivityManager.activeNetwork
+            val caps = overrideCaps ?: targetNet?.let { runCatching { connectivityManager.getNetworkCapabilities(it) }.getOrNull() }
+            val linkProps = targetNet?.let { runCatching { connectivityManager.getLinkProperties(it) }.getOrNull() }
+            trySend(evaluateCapabilities(caps, linkProps))
+        }
+
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                val caps = connectivityManager.getNetworkCapabilities(network)
-                trySend(evaluateCapabilities(caps))
+                emitCurrentSnapshot()
             }
 
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-                trySend(evaluateCapabilities(networkCapabilities))
+                emitCurrentSnapshot()
+            }
+
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                emitCurrentSnapshot()
             }
 
             override fun onLost(network: Network) {
-                val activeCaps = connectivityManager.activeNetwork?.let {
-                    connectivityManager.getNetworkCapabilities(it)
-                }
-                trySend(evaluateCapabilities(activeCaps))
+                emitCurrentSnapshot()
             }
         }
 
-        // Emit immediate snapshot
-        val initialCaps = connectivityManager.activeNetwork?.let {
-            connectivityManager.getNetworkCapabilities(it)
-        }
-        trySend(evaluateCapabilities(initialCaps))
+        emitCurrentSnapshot()
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -110,7 +149,7 @@ class SatelliteConnectivityEngine(private val context: Context) {
                 connectivityManager.registerNetworkCallback(request, callback)
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to register satellite-aware network callback", e)
+            Log.e(TAG, "Failed to register network callback", e)
         }
 
         awaitClose {
@@ -118,11 +157,152 @@ class SatelliteConnectivityEngine(private val context: Context) {
         }
     }
 
+    suspend fun bindPreferredTransport(mode: NetworkRoutingMode): TransportBindResult = withContext(Dispatchers.Main) {
+        releasePreviousBoundCallback()
+
+        if (mode == NetworkRoutingMode.AUTO) {
+            currentRoutingMode = NetworkRoutingMode.AUTO
+            runCatching { connectivityManager.bindProcessToNetwork(null) }
+            val active = connectivityManager.activeNetwork
+            val obs = evaluateCapabilities(
+                active?.let { runCatching { connectivityManager.getNetworkCapabilities(it) }.getOrNull() },
+                active?.let { runCatching { connectivityManager.getLinkProperties(it) }.getOrNull() }
+            )
+            return@withContext TransportBindResult(
+                success = obs.hasInternet,
+                boundToRequestedTransport = true,
+                activeMode = NetworkRoutingMode.AUTO,
+                message = if (obs.hasInternet) {
+                    "تم التحويل للوضع التلقائي وربط أفضل شبكة متاحة (${obs.interfaceName})"
+                } else {
+                    "الوضع التلقائي مفعّل — لا يوجد اتصال إنترنت نشط حالياً"
+                },
+                observation = obs
+            )
+        }
+
+        if (mode == NetworkRoutingMode.SATELLITE_CONSTRAINED && Build.VERSION.SDK_INT < 35) {
+            val active = connectivityManager.activeNetwork
+            val obs = evaluateCapabilities(
+                active?.let { runCatching { connectivityManager.getNetworkCapabilities(it) }.getOrNull() },
+                active?.let { runCatching { connectivityManager.getLinkProperties(it) }.getOrNull() }
+            )
+            return@withContext TransportBindResult(
+                success = false,
+                boundToRequestedTransport = false,
+                activeMode = currentRoutingMode,
+                message = "طلب مسار القمر الصناعي المباشر يتطلب أندرويد 15 (API 35) فأعلى؛ الهاتف يعمل على النظام الحالي.",
+                observation = obs
+            )
+        }
+
+        val builder = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+
+        when (mode) {
+            NetworkRoutingMode.CELLULAR_PREFERRED ->
+                builder.addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
+            NetworkRoutingMode.WIFI_PREFERRED ->
+                builder.addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            NetworkRoutingMode.SATELLITE_CONSTRAINED -> {
+                if (Build.VERSION.SDK_INT >= 35) {
+                    builder.addTransportType(NetworkCapabilities.TRANSPORT_SATELLITE)
+                }
+                if (Build.VERSION.SDK_INT >= 36) {
+                    runCatching {
+                        builder.removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_BANDWIDTH_CONSTRAINED)
+                    }
+                }
+            }
+            NetworkRoutingMode.AUTO -> Unit
+        }
+
+        val networkDeferred = CompletableDeferred<Network?>()
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                if (!networkDeferred.isCompleted) networkDeferred.complete(network)
+            }
+
+            override fun onUnavailable() {
+                if (!networkDeferred.isCompleted) networkDeferred.complete(null)
+            }
+        }
+
+        try {
+            connectivityManager.requestNetwork(builder.build(), cb)
+        } catch (e: Exception) {
+            Log.w(TAG, "requestNetwork failed for $mode", e)
+            val active = connectivityManager.activeNetwork
+            val obs = evaluateCapabilities(
+                active?.let { runCatching { connectivityManager.getNetworkCapabilities(it) }.getOrNull() },
+                active?.let { runCatching { connectivityManager.getLinkProperties(it) }.getOrNull() }
+            )
+            return@withContext TransportBindResult(
+                success = false,
+                boundToRequestedTransport = false,
+                activeMode = currentRoutingMode,
+                message = "تعذّر طلب مسار ${mode.shortLabel}: ${e.localizedMessage ?: "الشبكة غير متاحة"}",
+                observation = obs
+            )
+        }
+
+        val timeoutMs = if (mode == NetworkRoutingMode.SATELLITE_CONSTRAINED) 2500L else 4000L
+        val targetNetwork = withTimeoutOrNull(timeoutMs) { networkDeferred.await() }
+
+        if (targetNetwork != null) {
+            val boundOk = runCatching { connectivityManager.bindProcessToNetwork(targetNetwork) }.getOrDefault(false)
+            if (boundOk) {
+                activeBoundNetworkCallback = cb
+                currentRoutingMode = mode
+                val obs = evaluateCapabilities(
+                    runCatching { connectivityManager.getNetworkCapabilities(targetNetwork) }.getOrNull(),
+                    runCatching { connectivityManager.getLinkProperties(targetNetwork) }.getOrNull()
+                )
+                return@withContext TransportBindResult(
+                    success = true,
+                    boundToRequestedTransport = true,
+                    activeMode = mode,
+                    message = "تم ربط التطبيق فعلياً بمسار ${mode.shortLabel} (${obs.interfaceName})",
+                    observation = obs
+                )
+            }
+        }
+
+        runCatching { connectivityManager.unregisterNetworkCallback(cb) }
+        val active = connectivityManager.boundNetworkForProcess ?: connectivityManager.activeNetwork
+        val obs = evaluateCapabilities(
+            active?.let { runCatching { connectivityManager.getNetworkCapabilities(it) }.getOrNull() },
+            active?.let { runCatching { connectivityManager.getLinkProperties(it) }.getOrNull() }
+        )
+        val failReason = when (mode) {
+            NetworkRoutingMode.SATELLITE_CONSTRAINED ->
+                "لا توجد إشارة قمر صناعي NTN مفعّلة من المشغّل والمودم حالياً — تم الإبقاء على الشبكة المتاحة."
+            NetworkRoutingMode.CELLULAR_PREFERRED ->
+                "بيانات الجوال غير مفعّلة أو خارج التغطية حالياً — تم الإبقاء على المسار الحالي."
+            NetworkRoutingMode.WIFI_PREFERRED ->
+                "شبكة Wi-Fi غير متصلة بالإنترنت حالياً — تم الإبقاء على المسار الحالي."
+            NetworkRoutingMode.AUTO -> ""
+        }
+        TransportBindResult(
+            success = false,
+            boundToRequestedTransport = false,
+            activeMode = currentRoutingMode,
+            message = failReason,
+            observation = obs
+        )
+    }
+
+    private fun releasePreviousBoundCallback() {
+        val prev = activeBoundNetworkCallback
+        activeBoundNetworkCallback = null
+        if (prev != null) {
+            runCatching { connectivityManager.unregisterNetworkCallback(prev) }
+        }
+    }
+
     private fun buildConstrainedAwareNetworkRequest(): NetworkRequest {
         val builder = NetworkRequest.Builder()
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-        // Per official Android Satellite docs (kb://android/develop/connectivity/satellite/constrained-networks):
-        // Remove NET_CAPABILITY_NOT_BANDWIDTH_CONSTRAINED (value 37 on API 36+) to allow constrained satellite links.
         if (Build.VERSION.SDK_INT >= 36) {
             runCatching {
                 builder.removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_BANDWIDTH_CONSTRAINED)
@@ -131,7 +311,12 @@ class SatelliteConnectivityEngine(private val context: Context) {
         return builder.build()
     }
 
-    fun evaluateCapabilities(caps: NetworkCapabilities?): SatelliteLinkObservation {
+    fun evaluateCapabilities(
+        caps: NetworkCapabilities?,
+        linkProps: LinkProperties? = null
+    ): SatelliteLinkObservation {
+        val transports = scanAvailableTransports()
+
         if (caps == null) {
             return SatelliteLinkObservation(
                 hasInternet = false,
@@ -141,7 +326,9 @@ class SatelliteConnectivityEngine(private val context: Context) {
                 isMetered = false,
                 downstreamKbps = 0,
                 upstreamKbps = 0,
-                handoverState = HandoverState.IDLE
+                handoverState = HandoverState.IDLE,
+                availableTransports = transports,
+                activeRouteMode = currentRoutingMode
             )
         }
 
@@ -169,6 +356,34 @@ class SatelliteConnectivityEngine(private val context: Context) {
             else -> HandoverState.HANDOVER_READY_AWAITING_CARRIER
         }
 
+        val rawSignal = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val s = runCatching { caps.signalStrength }.getOrDefault(NetworkCapabilities.SIGNAL_STRENGTH_UNSPECIFIED)
+            if (s != NetworkCapabilities.SIGNAL_STRENGTH_UNSPECIFIED && s in -140..-1) s else null
+        } else {
+            null
+        }
+
+        val iface = linkProps?.interfaceName ?: "—"
+        val dnsList = linkProps?.dnsServers?.mapNotNull { it.hostAddress }.orEmpty()
+        val localIp = linkProps?.linkAddresses
+            ?.mapNotNull { it.address?.hostAddress }
+            ?.firstOrNull { !it.startsWith("fe80") }
+            ?: "—"
+        val privateDns = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            when {
+                linkProps?.isPrivateDnsActive == true ->
+                    linkProps.privateDnsServerName?.takeIf { it.isNotBlank() }?.let { "DoT: $it" } ?: "DNS خاص مفعّل"
+                else -> "قياسي (ISP/Router)"
+            }
+        } else {
+            "قياسي"
+        }
+        val mtuValue = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            linkProps?.mtu?.takeIf { it > 0 }
+        } else {
+            null
+        }
+
         return SatelliteLinkObservation(
             hasInternet = hasInternet,
             isValidated = isValidated,
@@ -177,53 +392,44 @@ class SatelliteConnectivityEngine(private val context: Context) {
             isMetered = isMetered,
             downstreamKbps = caps.linkDownstreamBandwidthKbps,
             upstreamKbps = caps.linkUpstreamBandwidthKbps,
-            handoverState = handoverState
+            handoverState = handoverState,
+            signalStrengthDbm = rawSignal,
+            interfaceName = iface,
+            localIpAddress = localIp,
+            dnsServers = dnsList,
+            privateDnsStatus = privateDns,
+            mtu = mtuValue,
+            availableTransports = transports,
+            activeRouteMode = currentRoutingMode
         )
     }
 
-    /**
-     * Separate engineering simulation harness. Every emitted state is explicitly stamped
-     * isSimulated = true and labeled SIMULATED so it can never be mistaken for real satellite hardware.
-     */
-    fun createSimulatedNtnTelemetry(baseBytes: Long): LiveTelemetry {
-        return LiveTelemetry(
-            isConnected = true,
-            isValidatedInternet = true,
-            isBandwidthConstrained = true,
-            isMetered = false,
-            networkType = NetworkType.SIMULATED_SATELLITE_NTN,
-            connectionSource = ConnectionSource.SIMULATED_ORBIT_SANDBOX,
-            signalDbm = -94,
-            signalQualityLabel = "SIMULATED (-94 dBm LEO)",
-            signalLevelBars = 3,
-            latencyMs = 42L,
-            jitterMs = 7L,
-            packetLossPercent = 0.4,
-            downloadMbps = 28.4,
-            uploadMbps = 6.2,
-            dataUsedBytes = baseBytes,
-            carrierName = "SIMULATED NTN Sandbox",
-            is5gVerified = false,
-            isSatelliteActive = false, // Never false-claim real satellite hardware
-            isSimulated = true,
-            handoverState = HandoverState.SIMULATED_HANDOVER,
-            activeRadioDetail = "SIMULATED: 3GPP Rel-17 5G NTN Test Harness (Band n256 / 20MHz)",
-            timestampEpochMs = System.currentTimeMillis()
-        )
+    @Suppress("DEPRECATION")
+    private fun scanAvailableTransports(): List<String> {
+        return runCatching {
+            val found = linkedSetOf<String>()
+            val nets = connectivityManager.allNetworks
+            for (net in nets) {
+                val c = connectivityManager.getNetworkCapabilities(net) ?: continue
+                if (!c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
+                if (Build.VERSION.SDK_INT >= 35 && runCatching { c.hasTransport(NetworkCapabilities.TRANSPORT_SATELLITE) }.getOrDefault(false)) {
+                    found.add("قمر صناعي NTN")
+                }
+                if (c.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
+                    found.add("خلوي (5G/4G)")
+                }
+                if (c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                    found.add("Wi-Fi")
+                }
+                if (c.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
+                    found.add("إيثرنت")
+                }
+            }
+            found.toList()
+        }.getOrDefault(emptyList())
     }
 
     private companion object {
         const val TAG = "SatelliteEngine"
     }
 }
-
-data class SatelliteLinkObservation(
-    val hasInternet: Boolean,
-    val isValidated: Boolean,
-    val isSatelliteTransport: Boolean,
-    val isBandwidthConstrained: Boolean,
-    val isMetered: Boolean,
-    val downstreamKbps: Int,
-    val upstreamKbps: Int,
-    val handoverState: HandoverState
-)

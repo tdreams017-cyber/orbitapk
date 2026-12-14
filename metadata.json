@@ -1,6 +1,6 @@
 {
-  "name": "Smart Orbit",
-  "description": "SMART ORBIT INTERNET — AI-managed Direct-to-Device Satellite, 5G NTN, and hybrid connectivity platform.",
+  "name": "سمارت أوربت",
+  "description": "منصة سمارت أوربت للإنترنت الفضائي المباشر وشبكات الجيل الخامس 5G وإدارة الاتصال بالذكاء الاصطناعي.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

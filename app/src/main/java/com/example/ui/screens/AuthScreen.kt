@@ -114,7 +114,7 @@ fun AuthScreen(
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.img_orbital_banner_1797166275374),
-                        contentDescription = "Low Earth Orbit Satellite Constellation",
+                        contentDescription = "شبكة الأقمار الصناعية في المدار المنخفض",
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop
                     )
@@ -141,7 +141,7 @@ fun AuthScreen(
                             border = BorderStroke(1.dp, OrbitalCyan.copy(alpha = 0.6f))
                         ) {
                             Text(
-                                text = "FREE SPONSORED ORBITAL CONNECTIVITY",
+                                text = "اتصال فضائي وهجين مجاني للمستخدمين",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = OrbitalCyan,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -149,7 +149,7 @@ fun AuthScreen(
                         }
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "SMART ORBIT INTERNET",
+                            text = "سمارت أوربت للإنترنت",
                             style = MaterialTheme.typography.headlineLarge,
                             color = Color.White,
                             fontWeight = FontWeight.Bold
@@ -173,27 +173,27 @@ fun AuthScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = "ZERO-TRUST HYBRID CONNECTIVITY STACK",
+                            text = "منظومة الاتصال الفعلي الموثوقة",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary
                         )
                         AuthPillarRow(
                             icon = Icons.Filled.SatelliteAlt,
                             tint = OrbitalCyan,
-                            title = "Direct-to-Device & 3GPP NTN",
-                            subtitle = "Android Satellite Framework + AST SpaceMobile & Starlink D2C carrier adapters"
+                            title = "الاتصال المباشر بالأقمار الصناعية 3GPP NTN",
+                            subtitle = "فحص وربط واجهات أندرويد للأقمار الصناعية ومشغّلي التجوال الفضائي"
                         )
                         AuthPillarRow(
                             icon = Icons.Filled.SignalCellularAlt,
                             tint = FiveGIndigo,
-                            title = "ORBIT 5G & AI Engine",
-                            subtitle = "Verified 5G NR / LTE telemetry analyzed by Gemini via Firebase AI Logic"
+                            title = "محرك الجيل الخامس 5G والذكاء الاصطناعي",
+                            subtitle = "ربط وقياس شبكات 5G / 4G / Wi-Fi فعلياً وتحليلها عبر Gemini AI"
                         )
                         AuthPillarRow(
                             icon = Icons.Filled.Cloud,
                             tint = TelemetryEmerald,
-                            title = "Google Cloud & Zero-Cost Access",
-                            subtitle = "Sponsored & grant-backed connectivity model; zero user subscription fees"
+                            title = "بنية Google السحابية والوصول المجاني",
+                            subtitle = "بدون رسوم اشتراك على المستخدم — حماية كاملة عبر Firebase و App Check"
                         )
                     }
                 }
@@ -258,16 +258,16 @@ fun AuthScreen(
                             strokeWidth = 2.5.dp
                         )
                         Spacer(modifier = Modifier.width(10.dp))
-                        Text("Authenticating...", fontWeight = FontWeight.Bold)
+                        Text("جاري تسجيل الدخول...", fontWeight = FontWeight.Bold)
                     } else {
                         Icon(
                             imageVector = Icons.Filled.Lock,
-                            contentDescription = "Sign in with Google",
+                            contentDescription = "تسجيل الدخول بحساب Google",
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
-                            text = "Sign in with Google",
+                            text = "تسجيل الدخول بحساب Google",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -276,7 +276,7 @@ fun AuthScreen(
 
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "Protected by Firebase Authentication, App Check, and encrypted TLS telemetry.",
+                    text = "محمي بمصادقة Firebase، وأمان App Check، وتشفير TLS.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

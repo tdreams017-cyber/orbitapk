@@ -11,10 +11,12 @@ import com.example.model.CoverageIntelligenceState
 import com.example.model.DeviceCompatibilityReport
 import com.example.model.LiveTelemetry
 import com.example.model.NetworkPreferences
+import com.example.model.NetworkRoutingMode
 import com.example.model.NetworkType
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.SatelliteScreen
 import com.example.ui.theme.SmartOrbitTheme
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -30,7 +32,7 @@ class SmartOrbitUiTest {
     val composeTestRule = createComposeRule()
 
     private val sampleReport = DeviceCompatibilityReport(
-        androidVersion = "Android 16 (API 36)",
+        androidVersion = "أندرويد 16 (API 36)",
         apiLevel = 36,
         manufacturer = "Google",
         model = "Pixel Test",
@@ -41,17 +43,19 @@ class SmartOrbitUiTest {
         supportsNtn = false,
         supportsAndroidSatelliteFramework = true,
         satelliteHardwareReported = false,
+        simStateLabel = "شريحة SIM جاهزة",
+        mobileDataEnabled = true,
         carrierName = "Test Carrier",
         carrierPlmn = "310260",
         supportedBandsSummary = "4G LTE / 5G NR Sub-6",
         oemRestrictions = emptyList(),
         tier = CompatibilityTier.D_TERRESTRIAL_ONLY,
         canActivateDirectSatellite = false,
-        diagnosticSummary = "Terrestrial only in test environment."
+        diagnosticSummary = "الشبكات الأرضية متاحة في بيئة الاختبار."
     )
 
     @Test
-    fun `home screen renders connect button and triggers click`() {
+    fun `home screen renders Arabic connect button and triggers click`() {
         var clicked = false
         composeTestRule.setContent {
             SmartOrbitTheme {
@@ -61,7 +65,9 @@ class SmartOrbitUiTest {
                     pipeline = ConnectPipelineState(),
                     coverage = CoverageIntelligenceState(),
                     preferences = NetworkPreferences(),
+                    isSwitchingTransport = false,
                     onConnectNow = { clicked = true },
+                    onSelectRoutingMode = {},
                     onApproveFallback = {},
                     onDismissFallback = {},
                     onNavigateRoute = {}
@@ -74,20 +80,19 @@ class SmartOrbitUiTest {
     }
 
     @Test
-    fun `simulated telemetry displays explicit SIMULATED banner`() {
+    fun `home screen routing chip selects cellular transport mode`() {
+        var selectedMode: NetworkRoutingMode? = null
         composeTestRule.setContent {
             SmartOrbitTheme {
                 HomeScreen(
-                    telemetry = LiveTelemetry(
-                        isConnected = true,
-                        networkType = NetworkType.SIMULATED_SATELLITE_NTN,
-                        isSimulated = true
-                    ),
+                    telemetry = LiveTelemetry(isConnected = true, networkType = NetworkType.WIFI),
                     compatibility = sampleReport,
                     pipeline = ConnectPipelineState(),
                     coverage = CoverageIntelligenceState(),
-                    preferences = NetworkPreferences(simulatedSandboxEnabled = true),
+                    preferences = NetworkPreferences(),
+                    isSwitchingTransport = false,
                     onConnectNow = {},
+                    onSelectRoutingMode = { selectedMode = it },
                     onApproveFallback = {},
                     onDismissFallback = {},
                     onNavigateRoute = {}
@@ -95,23 +100,24 @@ class SmartOrbitUiTest {
             }
         }
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("simulated_banner").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("route_chip_CELLULAR_PREFERRED").assertIsDisplayed().performClick()
+        assertEquals(NetworkRoutingMode.CELLULAR_PREFERRED, selectedMode)
     }
 
     @Test
-    fun `satellite screen disables direct satellite activation when device is Tier D`() {
+    fun `satellite screen shows Arabic Tier D badge when device is terrestrial only`() {
         composeTestRule.setContent {
             SmartOrbitTheme {
                 SatelliteScreen(
                     telemetry = LiveTelemetry(),
                     compatibility = sampleReport,
                     providers = emptyList(),
-                    simulatedEnabled = false,
-                    onToggleSimulated = {}
+                    isSwitchingTransport = false,
+                    onRequestSatelliteLink = {}
                 )
             }
         }
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("TIER D • TERRESTRIAL NETWORKS ONLY").assertIsDisplayed()
+        composeTestRule.onNodeWithText("الفئة D • شبكات أرضية فقط (5G / 4G / Wi-Fi)").assertIsDisplayed()
     }
 }

@@ -3,29 +3,36 @@ package com.example.model
 enum class CompatibilityTier(val code: String, val label: String, val description: String) {
     A_DIRECT_SATELLITE(
         "A",
-        "Direct Satellite Compatible",
-        "Hardware, OS Satellite Framework, and carrier NTN entitlement support Direct-to-Device satellite links."
+        "متوافق مع القمر الصناعي المباشر",
+        "العتاد وإطار أندرويد الفضائي ومشغّل الشبكة يدعمون الاتصال الفضائي المباشر بالهاتف (Direct-to-Device)."
     ),
     B_CARRIER_SATELLITE(
         "B",
-        "Satellite Compatible Through Carrier",
-        "Modem and OS support satellite/NTN via compatible carrier provisioning."
+        "متوافق فضائياً عبر مشغّل الاتصالات",
+        "المودم والنظام يدعمان شبكات NTN الفضائية عند تفعيل خدمة التجوال الفضائي من مشغّل الاتصالات."
     ),
     C_SATELLITE_MESSAGING_ONLY(
         "C",
-        "Satellite Messaging Only",
-        "Device supports constrained SOS or satellite messaging without broadband NTN data."
+        "رسائل وطوارئ فضائية فقط",
+        "الجهاز يدعم إطار الأقمار الصناعية للرسائل المحدودة أو الطوارئ دون بيانات NTN واسعة النطاق."
     ),
     D_TERRESTRIAL_ONLY(
         "D",
-        "Terrestrial Networks Only",
-        "Device supports 4G/5G/Wi-Fi terrestrial networks; no active Direct-to-Device satellite data capability detected."
+        "شبكات أرضية فقط (5G / 4G / Wi-Fi)",
+        "الجهاز يدعم الشبكات الأرضية عالية السرعة؛ لا توجد حالياً قناة بيانات فضائية مباشرة مفعّلة في العتاد."
     ),
     E_EXTERNAL_HARDWARE_REQUIRED(
         "E",
-        "External Satellite Hardware Required",
-        "Device lacks cellular/NTN satellite radio hardware and requires an external terminal."
+        "يتطلب جهاز استقبال فضائي خارجي",
+        "الجهاز يفتقر إلى مودم خلوي/NTN مدمج ويعتمد على Wi-Fi أو محطة فضائية خارجية."
     )
+}
+
+enum class NetworkRoutingMode(val label: String, val shortLabel: String) {
+    AUTO("الربط الذكي التلقائي (أفضل مسار متاح)", "تلقائي"),
+    CELLULAR_PREFERRED("تفضيل شبكة الجوال (5G / 4G LTE)", "جوال 5G/4G"),
+    WIFI_PREFERRED("تفضيل شبكة واي فاي (Wi-Fi)", "Wi-Fi"),
+    SATELLITE_CONSTRAINED("طلب مسار القمر الصناعي (NTN)", "قمر صناعي")
 }
 
 data class DeviceCompatibilityReport(
@@ -40,6 +47,8 @@ data class DeviceCompatibilityReport(
     val supportsNtn: Boolean,
     val supportsAndroidSatelliteFramework: Boolean,
     val satelliteHardwareReported: Boolean,
+    val simStateLabel: String,
+    val mobileDataEnabled: Boolean,
     val carrierName: String,
     val carrierPlmn: String,
     val supportedBandsSummary: String,
@@ -50,25 +59,24 @@ data class DeviceCompatibilityReport(
 )
 
 enum class NetworkType(val displayName: String) {
-    SATELLITE_NTN("Satellite NTN"),
-    FIVE_G_NR_SA("5G NR SA"),
-    FIVE_G_NR_NSA("5G NR NSA"),
-    FIVE_G_ADVANCED("5G Advanced"),
+    SATELLITE_NTN("أقمار صناعية NTN"),
+    FIVE_G_NR_SA("5G NR مستقل"),
+    FIVE_G_NR_NSA("5G NR غير مستقل"),
+    FIVE_G_ADVANCED("5G مطوّر"),
     FOUR_G_LTE("4G LTE"),
-    WIFI("Wi-Fi"),
-    ETHERNET("Ethernet"),
-    OFFLINE("Offline"),
-    SIMULATED_SATELLITE_NTN("SIMULATED 5G NTN")
+    WIFI("واي فاي Wi-Fi"),
+    ETHERNET("إيثرنت"),
+    OFFLINE("غير متصل")
 }
 
 enum class ConnectionSource(val displayName: String) {
-    DIRECT_TO_DEVICE_SATELLITE("Direct-to-Device LEO Satellite"),
-    CARRIER_NTN_ROAMING("Carrier NTN Roaming Gateway"),
-    TERRESTRIAL_5G("Terrestrial 5G gNodeB"),
-    TERRESTRIAL_4G("Terrestrial 4G eNodeB"),
-    WIFI_BACKHAUL("Wi-Fi Backhaul"),
-    SIMULATED_ORBIT_SANDBOX("SIMULATED LEO Orbit Sandbox"),
-    DISCONNECTED("Disconnected")
+    DIRECT_TO_DEVICE_SATELLITE("قمر صناعي LEO مباشر للهاتف"),
+    CARRIER_NTN_ROAMING("بوابة تجوال NTN للمشغّل"),
+    TERRESTRIAL_5G("برج جوال 5G أرضي"),
+    TERRESTRIAL_4G("برج جوال 4G أرضي"),
+    WIFI_BACKHAUL("شبكة واي فاي (Wi-Fi)"),
+    ETHERNET_BACKHAUL("اتصال إيثرنت سلكي"),
+    DISCONNECTED("غير متصل")
 }
 
 enum class SatelliteProviderId {
@@ -90,12 +98,11 @@ data class SatelliteProviderIntegration(
 )
 
 enum class HandoverState(val label: String) {
-    IDLE("Idle"),
-    TERRESTRIAL_ACTIVE("Terrestrial Primary"),
-    EVALUATING_NTN("Evaluating NTN Handover"),
-    SATELLITE_ACTIVE("Satellite NTN Active"),
-    HANDOVER_READY_AWAITING_CARRIER("Ready — Awaiting Carrier NTN"),
-    SIMULATED_HANDOVER("SIMULATED LEO Handover")
+    IDLE("خامل — في وضع الاستعداد"),
+    TERRESTRIAL_ACTIVE("الشبكة الأرضية نشطة"),
+    EVALUATING_NTN("جاري فحص مسار القمر الصناعي NTN"),
+    SATELLITE_ACTIVE("الاتصال الفضائي NTN نشط فعلياً"),
+    HANDOVER_READY_AWAITING_CARRIER("جاهز — بانتظار إشارة NTN من المشغّل")
 }
 
 data class LiveTelemetry(
@@ -106,20 +113,27 @@ data class LiveTelemetry(
     val networkType: NetworkType = NetworkType.OFFLINE,
     val connectionSource: ConnectionSource = ConnectionSource.DISCONNECTED,
     val signalDbm: Int? = null,
-    val signalQualityLabel: String = "Unavailable",
+    val signalQualityLabel: String = "غير متاح",
     val signalLevelBars: Int = 0,
     val latencyMs: Long? = null,
+    val dnsLatencyMs: Long? = null,
     val jitterMs: Long? = null,
     val packetLossPercent: Double = 0.0,
     val downloadMbps: Double = 0.0,
     val uploadMbps: Double = 0.0,
     val dataUsedBytes: Long = 0L,
-    val carrierName: String = "No Carrier",
+    val carrierName: String = "لا توجد شريحة",
+    val interfaceName: String = "—",
+    val localIpAddress: String = "—",
+    val dnsServers: List<String> = emptyList(),
+    val privateDnsStatus: String = "قياسي",
+    val mtu: Int? = null,
+    val availableTransports: List<String> = emptyList(),
+    val activeRouteMode: NetworkRoutingMode = NetworkRoutingMode.AUTO,
     val is5gVerified: Boolean = false,
     val isSatelliteActive: Boolean = false,
-    val isSimulated: Boolean = false,
     val handoverState: HandoverState = HandoverState.IDLE,
-    val activeRadioDetail: String = "Not inspected",
+    val activeRadioDetail: String = "بانتظار الفحص",
     val timestampEpochMs: Long = System.currentTimeMillis()
 )
 
@@ -127,11 +141,11 @@ data class SpeedTestResult(
     val downloadMbps: Double,
     val uploadMbps: Double,
     val latencyMs: Long,
+    val dnsLatencyMs: Long,
     val jitterMs: Long,
     val packetLossPercent: Double,
     val networkTypeLabel: String,
     val probeEndpoint: String,
-    val isSimulated: Boolean,
     val timestampEpochMs: Long = System.currentTimeMillis()
 )
 
@@ -155,19 +169,19 @@ data class ConnectPipelineState(
     val steps: List<OneTapStep> = defaultConnectSteps(),
     val awaitingFallbackConsent: Boolean = false,
     val fallbackCandidateLabel: String? = null,
-    val statusHeadline: String = "Ready to evaluate orbital and terrestrial links",
+    val statusHeadline: String = "جاهز لفحص الشبكات والربط الفعلي",
     val completedSuccessfully: Boolean = false
 )
 
 fun defaultConnectSteps(): List<OneTapStep> = listOf(
-    OneTapStep(1, "Inspect Device & Modem", "Pending hardware and OS capability scan"),
-    OneTapStep(2, "Discover Networks", "Pending Satellite & Terrestrial discovery"),
-    OneTapStep(3, "Verify Satellite Eligibility", "Pending A–E compatibility classification"),
-    OneTapStep(4, "Verify Auth & Security", "Pending Google Sign-In & App Check verification"),
-    OneTapStep(5, "Bind Best Supported Link", "Pending link selection"),
-    OneTapStep(6, "Verify Real Internet", "Pending HTTP 204 reachability probe"),
-    OneTapStep(7, "Measure Link Performance", "Pending RTT & throughput baseline"),
-    OneTapStep(8, "Publish Live Telemetry", "Pending status synchronization")
+    OneTapStep(1, "فحص الجهاز والمودم", "بانتظار فحص العتاد ونظام أندرويد"),
+    OneTapStep(2, "اكتشاف الشبكات المتاحة", "بانتظار مسح الشبكات الفضائية والأرضية"),
+    OneTapStep(3, "تقييم أهلية القمر الصناعي", "بانتظار التصنيف الفعلي (A–E)"),
+    OneTapStep(4, "التحقق من الهوية والأمان", "بانتظار التحقق من حساب Google و App Check"),
+    OneTapStep(5, "ربط أفضل مسار فعلي", "بانتظار ربط الشبكة المختارة عبر النظام"),
+    OneTapStep(6, "اختبار الوصول الحقيقي للإنترنت", "بانتظار فحص DNS و HTTP 204"),
+    OneTapStep(7, "قياس الأداء الفعلي", "بانتظار قياس التنزيل والرفع والاستجابة"),
+    OneTapStep(8, "مزامنة القياسات السحابية", "بانتظار حفظ السجل في Firestore")
 )
 
 data class NetworkPreferences(
@@ -175,17 +189,15 @@ data class NetworkPreferences(
     val batteryConservationMode: Boolean = false,
     val autoFallbackWithConsent: Boolean = true,
     val anonymizeTelemetry: Boolean = true,
-    val simulatedSandboxEnabled: Boolean = false,
     val darkTheme: Boolean = true,
-    val arabicLabelsEnabled: Boolean = false
+    val preferredRoutingMode: NetworkRoutingMode = NetworkRoutingMode.AUTO
 )
 
 data class CoverageIntelligenceState(
     val hasLocationPermission: Boolean = false,
     val latitude: Double? = null,
     val longitude: Double? = null,
-    val areaLabel: String = "Location permission required for local cell positioning",
-    val estimatedElevationDeg: Int? = null,
-    val satelliteCoverageStatus: String = "Carrier NTN footprint data requires official operator ephemeris",
-    val isSimulatedOverlayActive: Boolean = false
+    val areaLabel: String = "يتطلب إذن الموقع التقريبي لتحديد المنطقة الفعلية",
+    val localityName: String? = null,
+    val satelliteCoverageStatus: String = "تم ربط القطاع الأرضي؛ مسار NTN يعتمد على إشارة المشغّل الفضائي الفعلية"
 )

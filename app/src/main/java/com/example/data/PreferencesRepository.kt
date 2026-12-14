@@ -5,8 +5,10 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.NetworkPreferences
+import com.example.model.NetworkRoutingMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -19,42 +21,44 @@ class PreferencesRepository(private val context: Context) {
         val BATTERY_CONSERVATION = booleanPreferencesKey("battery_conservation")
         val AUTO_FALLBACK_CONSENT = booleanPreferencesKey("auto_fallback_consent")
         val ANONYMIZE_TELEMETRY = booleanPreferencesKey("anonymize_telemetry")
-        val SIMULATED_SANDBOX = booleanPreferencesKey("simulated_sandbox")
         val DARK_THEME = booleanPreferencesKey("dark_theme")
-        val ARABIC_LABELS = booleanPreferencesKey("arabic_labels")
+        val ROUTING_MODE = stringPreferencesKey("routing_mode")
     }
 
     val preferencesFlow: Flow<NetworkPreferences> = context.orbitPrefsDataStore.data.map { prefs ->
+        val mode = prefs[Keys.ROUTING_MODE]?.let { raw ->
+            runCatching { NetworkRoutingMode.valueOf(raw) }.getOrNull()
+        } ?: NetworkRoutingMode.AUTO
         NetworkPreferences(
             dataSaverOnConstrained = prefs[Keys.DATA_SAVER_CONSTRAINED] ?: true,
             batteryConservationMode = prefs[Keys.BATTERY_CONSERVATION] ?: false,
             autoFallbackWithConsent = prefs[Keys.AUTO_FALLBACK_CONSENT] ?: true,
             anonymizeTelemetry = prefs[Keys.ANONYMIZE_TELEMETRY] ?: true,
-            simulatedSandboxEnabled = prefs[Keys.SIMULATED_SANDBOX] ?: false,
             darkTheme = prefs[Keys.DARK_THEME] ?: true,
-            arabicLabelsEnabled = prefs[Keys.ARABIC_LABELS] ?: false
+            preferredRoutingMode = mode
         )
     }
 
     suspend fun updatePreferences(transform: (NetworkPreferences) -> NetworkPreferences) {
         context.orbitPrefsDataStore.edit { prefs ->
+            val currentMode = prefs[Keys.ROUTING_MODE]?.let { raw ->
+                runCatching { NetworkRoutingMode.valueOf(raw) }.getOrNull()
+            } ?: NetworkRoutingMode.AUTO
             val current = NetworkPreferences(
                 dataSaverOnConstrained = prefs[Keys.DATA_SAVER_CONSTRAINED] ?: true,
                 batteryConservationMode = prefs[Keys.BATTERY_CONSERVATION] ?: false,
                 autoFallbackWithConsent = prefs[Keys.AUTO_FALLBACK_CONSENT] ?: true,
                 anonymizeTelemetry = prefs[Keys.ANONYMIZE_TELEMETRY] ?: true,
-                simulatedSandboxEnabled = prefs[Keys.SIMULATED_SANDBOX] ?: false,
                 darkTheme = prefs[Keys.DARK_THEME] ?: true,
-                arabicLabelsEnabled = prefs[Keys.ARABIC_LABELS] ?: false
+                preferredRoutingMode = currentMode
             )
             val updated = transform(current)
             prefs[Keys.DATA_SAVER_CONSTRAINED] = updated.dataSaverOnConstrained
             prefs[Keys.BATTERY_CONSERVATION] = updated.batteryConservationMode
             prefs[Keys.AUTO_FALLBACK_CONSENT] = updated.autoFallbackWithConsent
             prefs[Keys.ANONYMIZE_TELEMETRY] = updated.anonymizeTelemetry
-            prefs[Keys.SIMULATED_SANDBOX] = updated.simulatedSandboxEnabled
             prefs[Keys.DARK_THEME] = updated.darkTheme
-            prefs[Keys.ARABIC_LABELS] = updated.arabicLabelsEnabled
+            prefs[Keys.ROUTING_MODE] = updated.preferredRoutingMode.name
         }
     }
 }

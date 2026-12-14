@@ -32,7 +32,7 @@ class OrbitRepository(private val db: FirebaseFirestore) {
 
     private fun requireUserId(): String {
         return auth.currentUser?.uid
-            ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
+            ?: throw IllegalStateException("يجب تسجيل الدخول بحساب Google قبل الوصول إلى Firestore.")
     }
 
     fun observeUserProfile(): Flow<UserProfileDoc?> = flow {
@@ -132,7 +132,7 @@ class OrbitRepository(private val db: FirebaseFirestore) {
             path = "users/$uid"
             val docRef = db.collection("users").document(uid)
             val snap = docRef.get().await()
-            val safeName = displayName.trim().ifBlank { "Orbit Pilot" }.take(80)
+            val safeName = displayName.trim().ifBlank { "مشغّل سمارت أوربت" }.take(80)
             if (!snap.exists()) {
                 docRef.set(
                     mapOf(
@@ -195,14 +195,14 @@ class OrbitRepository(private val db: FirebaseFirestore) {
             val safeTier = if (tierCode in listOf("A", "B", "C", "D", "E")) tierCode else "D"
             val payload = mapOf(
                 "userId" to uid,
-                "networkType" to telemetry.networkType.displayName.take(60).ifBlank { "Unknown" },
-                "connectionSource" to telemetry.connectionSource.displayName.take(80).ifBlank { "Unknown" },
+                "networkType" to telemetry.networkType.displayName.take(60).ifBlank { "غير معروف" },
+                "connectionSource" to telemetry.connectionSource.displayName.take(80).ifBlank { "غير معروف" },
                 "downloadMbps" to telemetry.downloadMbps.coerceIn(0.0, 50000.0),
                 "uploadMbps" to telemetry.uploadMbps.coerceIn(0.0, 50000.0),
                 "latencyMs" to (telemetry.latencyMs ?: 0L).coerceIn(0L, 60000L),
                 "packetLossPercent" to telemetry.packetLossPercent.coerceIn(0.0, 100.0),
                 "compatibilityTier" to safeTier,
-                "simulated" to telemetry.isSimulated,
+                "simulated" to false,
                 "handoverSummary" to summary.take(180),
                 "createdAt" to FieldValue.serverTimestamp()
             )

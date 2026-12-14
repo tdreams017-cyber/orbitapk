@@ -4,7 +4,11 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.location.Geocoder
+import android.location.Location
 import android.location.LocationManager
+import android.os.Build
+import android.os.CancellationSignal
 import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
@@ -28,10 +32,12 @@ import com.example.model.DeviceCompatibilityReport
 import com.example.model.HandoverState
 import com.example.model.LiveTelemetry
 import com.example.model.NetworkPreferences
+import com.example.model.NetworkRoutingMode
 import com.example.model.SatelliteProviderIntegration
 import com.example.model.SpeedTestResult
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,6 +49,11 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Locale
+import kotlin.coroutines.resume
 
 sealed interface DataUiState<out T> {
     data object Loading : DataUiState<Nothing>
@@ -115,6 +126,9 @@ class SmartOrbitViewModel(
     private val _isRunningSpeedTest = MutableStateFlow(false)
     val isRunningSpeedTest: StateFlow<Boolean> = _isRunningSpeedTest.asStateFlow()
 
+    private val _isSwitchingTransport = MutableStateFlow(false)
+    val isSwitchingTransport: StateFlow<Boolean> = _isSwitchingTransport.asStateFlow()
+
     private val _aiAnalysisState = MutableStateFlow<AiAnalysisUiState>(AiAnalysisUiState.Idle)
     val aiAnalysisState: StateFlow<AiAnalysisUiState> = _aiAnalysisState.asStateFlow()
 
@@ -128,16 +142,16 @@ class SmartOrbitViewModel(
     val actionBanner: StateFlow<String?> = _actionBanner.asStateFlow()
 
     val connectionLogs: StateFlow<DataUiState<List<ConnectionLogDoc>>> =
-        orbitRepository.observeConnectionLogs().toUiStateFlow("Failed to observe connection logs")
+        orbitRepository.observeConnectionLogs().toUiStateFlow("تعذّر تحميل سجل الاتصالات")
 
     val registeredDevices: StateFlow<DataUiState<List<RegisteredDeviceDoc>>> =
-        orbitRepository.observeDevices().toUiStateFlow("Failed to observe registered devices")
+        orbitRepository.observeDevices().toUiStateFlow("تعذّر تحميل قائمة الأجهزة")
 
     val aiReports: StateFlow<DataUiState<List<AiNetworkReportDoc>>> =
-        orbitRepository.observeAiReports().toUiStateFlow("Failed to observe AI reports")
+        orbitRepository.observeAiReports().toUiStateFlow("تعذّر تحميل تقارير الذكاء الاصطناعي")
 
     val auditEvents: StateFlow<DataUiState<List<SecurityAuditEventDoc>>> =
-        orbitRepository.observeAuditEvents().toUiStateFlow("Failed to observe audit trail")
+        orbitRepository.observeAuditEvents().toUiStateFlow("تعذّر تحميل سجل الأمان")
 
     init {
         bootstrapSession()
@@ -152,9 +166,9 @@ class SmartOrbitViewModel(
             )
             orbitRepository.upsertCurrentDevice(_compatibility.value)
             orbitRepository.logAuditEvent(
-                eventType = "SESSION_INIT",
+                eventType = "بدء_الجلسة",
                 severity = "INFO",
-                detail = "Verified Google Auth & App Check session for ${_compatibility.value.model}"
+                detail = "تم التحقق من جلسة Google وأمان App Check للجهاز ${_compatibility.value.model}"
             )
         }
     }
@@ -163,7 +177,6 @@ class SmartOrbitViewModel(
         viewModelScope.launch {
             satelliteEngine.observeConstrainedAndActiveNetworks().collectLatest { obs ->
                 _latestObservation.value = obs
-                val prefs = preferences.value
                 val report = compatibilityEngine.inspectDevice()
                 _compatibility.value = report
                 _providers.value = satelliteEngine.getProviderIntegrations(
@@ -171,20 +184,38 @@ class SmartOrbitViewModel(
                     supportsAndroidSatelliteFramework = report.supportsAndroidSatelliteFramework,
                     hasLiveSatelliteTransport = obs.isSatelliteTransport
                 )
-                if (prefs.simulatedSandboxEnabled && !obs.isSatelliteTransport) {
-                    val base = fiveGEngine.readCurrentTelemetry(obs)
-                    _telemetry.value = satelliteEngine.createSimulatedNtnTelemetry(base.dataUsedBytes)
-                } else {
-                    val current = _telemetry.value
-                    _telemetry.value = fiveGEngine.readCurrentTelemetry(
-                        satelliteObs = obs,
-                        measuredDownloadMbps = current.downloadMbps.takeIf { it > 0.0 && !current.isSimulated },
-                        measuredUploadMbps = current.uploadMbps.takeIf { it > 0.0 && !current.isSimulated },
-                        measuredLatencyMs = current.latencyMs.takeIf { !current.isSimulated },
-                        measuredJitterMs = current.jitterMs.takeIf { !current.isSimulated },
-                        measuredPacketLoss = current.packetLossPercent
-                    )
-                }
+                val current = _telemetry.value
+                _telemetry.value = fiveGEngine.readCurrentTelemetry(
+                    satelliteObs = obs,
+                    measuredDownloadMbps = current.downloadMbps.takeIf { it > 0.0 },
+                    measuredUploadMbps = current.uploadMbps.takeIf { it > 0.0 },
+                    measuredLatencyMs = current.latencyMs,
+                    measuredDnsLatencyMs = current.dnsLatencyMs,
+                    measuredJitterMs = current.jitterMs,
+                    measuredPacketLoss = current.packetLossPercent
+                )
+            }
+        }
+    }
+
+    fun selectRoutingMode(mode: NetworkRoutingMode) {
+        if (_isSwitchingTransport.value) return
+        viewModelScope.launch {
+            _isSwitchingTransport.value = true
+            try {
+                preferencesRepository.updatePreferences { it.copy(preferredRoutingMode = mode) }
+                val bindResult = satelliteEngine.bindPreferredTransport(mode)
+                _latestObservation.value = bindResult.observation
+                val updated = fiveGEngine.readCurrentTelemetry(bindResult.observation)
+                _telemetry.value = updated
+                _actionBanner.value = bindResult.message
+                orbitRepository.logAuditEvent(
+                    eventType = "تغيير_المسار",
+                    severity = if (bindResult.boundToRequestedTransport) "INFO" else "WARN",
+                    detail = "المسار المطلوب=${mode.shortLabel}، النتيجة=${updated.networkType.displayName}"
+                )
+            } finally {
+                _isSwitchingTransport.value = false
             }
         }
     }
@@ -206,19 +237,15 @@ class SmartOrbitViewModel(
                         val logRes = orbitRepository.saveConnectionLog(
                             telemetry = liveTelemetry,
                             tierCode = deviceReport.tier.code,
-                            summary = if (liveTelemetry.isSimulated) {
-                                "SIMULATED LEO NTN Sandbox session"
-                            } else {
-                                "One-Tap Connect via ${liveTelemetry.networkType.displayName}"
-                            }
+                            summary = "اتصال فوري فعلي عبر ${liveTelemetry.networkType.displayName} (${liveTelemetry.interfaceName})"
                         )
                         if (logRes.isFailure) {
-                            _actionBanner.value = "Telemetry sync warning: ${logRes.exceptionOrNull()?.localizedMessage}"
+                            _actionBanner.value = "تنبيه مزامنة السحابة: ${logRes.exceptionOrNull()?.localizedMessage}"
                         }
                         orbitRepository.logAuditEvent(
-                            eventType = if (liveTelemetry.isSimulated) "CONNECT_SIMULATED" else "CONNECT_EXECUTED",
+                            eventType = "تنفيذ_اتصال_فعلي",
                             severity = "INFO",
-                            detail = "Link=${liveTelemetry.networkType.displayName}, Tier=${deviceReport.tier.code}"
+                            detail = "الشبكة=${liveTelemetry.networkType.displayName}، الفئة=${deviceReport.tier.code}"
                         )
                     }
                 }
@@ -234,7 +261,7 @@ class SmartOrbitViewModel(
         _connectPipeline.value = _connectPipeline.value.copy(
             awaitingFallbackConsent = false,
             fallbackCandidateLabel = null,
-            statusHeadline = "Fallback declined by user — standing by"
+            statusHeadline = "تم رفض التحويل الأرضي — في وضع الاستعداد"
         )
     }
 
@@ -247,11 +274,12 @@ class SmartOrbitViewModel(
                 supportsAndroidSatelliteFramework = report.supportsAndroidSatelliteFramework,
                 hasLiveSatelliteTransport = _latestObservation.value.isSatelliteTransport
             )
+            _telemetry.value = fiveGEngine.readCurrentTelemetry(_latestObservation.value)
             val res = orbitRepository.upsertCurrentDevice(report)
             _actionBanner.value = if (res.isSuccess) {
-                "Device scanned: Tier ${report.tier.code} (${report.tier.label})"
+                "تم فحص الجهاز: الفئة ${report.tier.code} (${report.tier.label})"
             } else {
-                "Scan complete; cloud sync failed: ${res.exceptionOrNull()?.localizedMessage}"
+                "تم الفحص؛ تعذّرت المزامنة السحابية: ${res.exceptionOrNull()?.localizedMessage}"
             }
         }
     }
@@ -261,25 +289,13 @@ class SmartOrbitViewModel(
         viewModelScope.launch {
             _isRunningSpeedTest.value = true
             try {
-                val result = if (preferences.value.simulatedSandboxEnabled && !_latestObservation.value.isSatelliteTransport) {
-                    SpeedTestResult(
-                        downloadMbps = 31.6,
-                        uploadMbps = 7.4,
-                        latencyMs = 39L,
-                        jitterMs = 6L,
-                        packetLossPercent = 0.2,
-                        networkTypeLabel = "SIMULATED 5G NTN",
-                        probeEndpoint = "SIMULATED LEO Test Harness",
-                        isSimulated = true
-                    )
-                } else {
-                    fiveGEngine.runRealSpeedAndLatencyTest()
-                }
+                val result = fiveGEngine.runRealSpeedAndLatencyTest(preferences.value.dataSaverOnConstrained)
                 _speedTestState.value = result
                 val updatedTelemetry = _telemetry.value.copy(
                     downloadMbps = result.downloadMbps,
                     uploadMbps = result.uploadMbps,
                     latencyMs = result.latencyMs,
+                    dnsLatencyMs = result.dnsLatencyMs,
                     jitterMs = result.jitterMs,
                     packetLossPercent = result.packetLossPercent,
                     timestampEpochMs = result.timestampEpochMs
@@ -288,13 +304,13 @@ class SmartOrbitViewModel(
                 orbitRepository.saveConnectionLog(
                     telemetry = updatedTelemetry,
                     tierCode = _compatibility.value.tier.code,
-                    summary = if (result.isSimulated) "SIMULATED speed probe" else "Speed Test (${result.probeEndpoint})"
+                    summary = "اختبار سرعة فعلي (${result.probeEndpoint})"
                 )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Speed test failed", e)
-                _actionBanner.value = "Speed test error: ${e.localizedMessage}"
+                _actionBanner.value = "تعذّر قياس السرعة: ${e.localizedMessage ?: "تأكد من الاتصال بالإنترنت"}"
             } finally {
                 _isRunningSpeedTest.value = false
             }
@@ -321,17 +337,17 @@ class SmartOrbitViewModel(
                     powerProfile = aiReport.powerProfile,
                     satelliteWindow = aiReport.satelliteWindow,
                     summary = aiReport.summary,
-                    simulatedInput = currentTelemetry.isSimulated
+                    simulatedInput = false
                 )
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "AI analysis timed out", e)
-                _aiAnalysisState.value = AiAnalysisUiState.Error("Gemini AI analysis timed out. Please try again.")
+                _aiAnalysisState.value = AiAnalysisUiState.Error("انتهت مهلة تحليل Gemini AI. يرجى المحاولة مرة أخرى.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "AI analysis failed", e)
                 _aiAnalysisState.value = AiAnalysisUiState.Error(
-                    e.localizedMessage ?: "Failed to run Gemini network analysis."
+                    e.localizedMessage ?: "تعذّر تشغيل تحليل Gemini للشبكة."
                 )
             }
         }
@@ -353,16 +369,16 @@ class SmartOrbitViewModel(
                 if (reply.isNotBlank()) {
                     _aiChatState.value = AiChatUiState.Success(reply)
                 } else {
-                    _aiChatState.value = AiChatUiState.Error("Gemini returned an empty response.")
+                    _aiChatState.value = AiChatUiState.Error("أعاد Gemini استجابة فارغة.")
                 }
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "AI advisor timed out", e)
-                _aiChatState.value = AiChatUiState.Error("Gemini advisor timed out. Please retry.")
+                _aiChatState.value = AiChatUiState.Error("انتهت مهلة مستشار الذكاء الاصطناعي. يرجى المحاولة مجدداً.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "AI advisor failed", e)
-                _aiChatState.value = AiChatUiState.Error(e.localizedMessage ?: "AI advisor request failed.")
+                _aiChatState.value = AiChatUiState.Error(e.localizedMessage ?: "تعذّر التواصل مع مستشار الذكاء الاصطناعي.")
             }
         }
     }
@@ -377,40 +393,86 @@ class SmartOrbitViewModel(
         if (!granted) {
             _coverageState.value = CoverageIntelligenceState(
                 hasLocationPermission = false,
-                areaLabel = "Coarse location permission needed to plot local cell sector",
-                isSimulatedOverlayActive = preferences.value.simulatedSandboxEnabled
+                areaLabel = "يتطلب إذن الموقع التقريبي لتحديد المنطقة الفعلية"
             )
             return
         }
 
-        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-        val loc = runCatching {
-            lm?.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-                ?: lm?.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+        viewModelScope.launch {
+            val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            val freshLoc = resolveCurrentLocation(context, lm)
+            if (freshLoc != null) {
+                val locality = resolveLocalityArabic(context, freshLoc.latitude, freshLoc.longitude)
+                val coordText = "%.4f°, %.4f°".format(Locale.US, freshLoc.latitude, freshLoc.longitude)
+                val carrier = _compatibility.value.carrierName
+                val activeNet = _telemetry.value.networkType.displayName
+                _coverageState.value = CoverageIntelligenceState(
+                    hasLocationPermission = true,
+                    latitude = freshLoc.latitude,
+                    longitude = freshLoc.longitude,
+                    areaLabel = locality?.let { "$it ($coordText)" } ?: coordText,
+                    localityName = locality,
+                    satelliteCoverageStatus = if (_telemetry.value.isSatelliteActive) {
+                        "اتصال فضائي NTN نشط في موقعك الحالي عبر $carrier"
+                    } else {
+                        "تم تحديد قطاع الشبكة الأرضية الفعلي ($activeNet • $carrier). بث القمر الصناعي يتطلب تفعيل خدمة NTN من المشغّل."
+                    }
+                )
+            } else {
+                _coverageState.value = CoverageIntelligenceState(
+                    hasLocationPermission = true,
+                    areaLabel = "تم منح الإذن — فعّل خدمة الموقع (GPS/الشبكة) في الهاتف للحصول على الإحداثيات",
+                    satelliteCoverageStatus = "تعذّر الحصول على إحداثي حديث من مزود الموقع بالهاتف"
+                )
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun resolveCurrentLocation(context: Context, lm: LocationManager?): Location? {
+        if (lm == null) return null
+        val fallback = runCatching {
+            lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+                ?: lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
         }.getOrNull()
 
-        val simActive = preferences.value.simulatedSandboxEnabled
-        _coverageState.value = if (loc != null) {
-            CoverageIntelligenceState(
-                hasLocationPermission = true,
-                latitude = loc.latitude,
-                longitude = loc.longitude,
-                areaLabel = "Approx. %.3f°, %.3f°".format(loc.latitude, loc.longitude),
-                estimatedElevationDeg = if (simActive) 48 else null,
-                satelliteCoverageStatus = if (simActive) {
-                    "SIMULATED: LEO beam coverage active (48° elevation)"
-                } else {
-                    "Local cell sector positioned; live LEO ephemeris requires carrier NTN feed"
-                },
-                isSimulatedOverlayActive = simActive
-            )
-        } else {
-            CoverageIntelligenceState(
-                hasLocationPermission = true,
-                areaLabel = "Permission granted — waiting for OS network location fix",
-                isSimulatedOverlayActive = simActive
-            )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val provider = when {
+                lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
+                lm.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
+                else -> null
+            }
+            if (provider != null) {
+                val live = withTimeoutOrNull(4000L) {
+                    suspendCancellableCoroutine<Location?> { cont ->
+                        val signal = CancellationSignal()
+                        cont.invokeOnCancellation { signal.cancel() }
+                        runCatching {
+                            lm.getCurrentLocation(provider, signal, context.mainExecutor) { loc ->
+                                if (cont.isActive) cont.resume(loc)
+                            }
+                        }.onFailure {
+                            if (cont.isActive) cont.resume(null)
+                        }
+                    }
+                }
+                if (live != null) return live
+            }
         }
+        return fallback
+    }
+
+    @Suppress("DEPRECATION")
+    private suspend fun resolveLocalityArabic(context: Context, lat: Double, lon: Double): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val geocoder = Geocoder(context, Locale("ar"))
+            val addresses = geocoder.getFromLocation(lat, lon, 1)
+            val addr = addresses?.firstOrNull() ?: return@runCatching null
+            listOfNotNull(addr.locality ?: addr.subAdminArea ?: addr.adminArea, addr.countryName)
+                .distinct()
+                .joinToString("، ")
+                .ifBlank { null }
+        }.getOrNull()
     }
 
     fun toggleDataSaver(enabled: Boolean) {
@@ -436,26 +498,9 @@ class SmartOrbitViewModel(
             preferencesRepository.updatePreferences { it.copy(anonymizeTelemetry = enabled) }
             orbitRepository.updateTelemetryPrivacy(enabled)
             orbitRepository.logAuditEvent(
-                eventType = "PRIVACY_UPDATED",
+                eventType = "تحديث_الخصوصية",
                 severity = "INFO",
-                detail = "Telemetry anonymization set to $enabled"
-            )
-        }
-    }
-
-    fun toggleSimulatedSandbox(enabled: Boolean) {
-        viewModelScope.launch {
-            preferencesRepository.updatePreferences { it.copy(simulatedSandboxEnabled = enabled) }
-            if (enabled && !_latestObservation.value.isSatelliteTransport) {
-                _telemetry.value = satelliteEngine.createSimulatedNtnTelemetry(_telemetry.value.dataUsedBytes)
-            } else {
-                _telemetry.value = fiveGEngine.readCurrentTelemetry(_latestObservation.value)
-            }
-            _coverageState.value = _coverageState.value.copy(isSimulatedOverlayActive = enabled)
-            orbitRepository.logAuditEvent(
-                eventType = "SIMULATION_MODE",
-                severity = if (enabled) "WARN" else "INFO",
-                detail = "SIMULATED satellite sandbox ${if (enabled) "ENABLED" else "DISABLED"}"
+                detail = "إخفاء هوية قياسات الشبكة: ${if (enabled) "مفعّل" else "معطّل"}"
             )
         }
     }
@@ -466,17 +511,11 @@ class SmartOrbitViewModel(
         }
     }
 
-    fun toggleArabicLabels(enabled: Boolean) {
-        viewModelScope.launch {
-            preferencesRepository.updatePreferences { it.copy(arabicLabelsEnabled = enabled) }
-        }
-    }
-
     fun deleteConnectionLog(logId: String) {
         viewModelScope.launch {
             val res = orbitRepository.deleteConnectionLog(logId)
             if (res.isFailure) {
-                _actionBanner.value = "Delete failed: ${res.exceptionOrNull()?.localizedMessage}"
+                _actionBanner.value = "تعذّر الحذف: ${res.exceptionOrNull()?.localizedMessage}"
             }
         }
     }

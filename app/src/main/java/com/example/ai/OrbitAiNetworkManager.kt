@@ -35,22 +35,22 @@ class OrbitAiNetworkManager {
 
     private val reportSchema = Schema.obj(
         properties = mapOf(
-            "recommendedNetwork" to Schema.string(description = "Best network transport for current link telemetry"),
-            "healthScore" to Schema.integer(description = "Overall link health score from 0 to 100"),
-            "anomalyStatus" to Schema.string(description = "Detected connection faults, congestion, or Nominal"),
-            "powerProfile" to Schema.string(description = "Recommended modem power and battery profile"),
-            "satelliteWindow" to Schema.string(description = "Satellite NTN pass window or readiness assessment"),
-            "appOptimizationTip" to Schema.string(description = "Concrete app data and buffering setting for this link"),
-            "summary" to Schema.string(description = "Concise engineering report summarizing telemetry and next actions")
+            "recommendedNetwork" to Schema.string(description = "أفضل شبكة أو مسار اتصال موصى به باللغة العربية"),
+            "healthScore" to Schema.integer(description = "تقييم جودة الاتصال من 0 إلى 100"),
+            "anomalyStatus" to Schema.string(description = "حالة الأعطال أو الازدحام أو سليم باللغة العربية"),
+            "powerProfile" to Schema.string(description = "وضع الطاقة الموصى به للمودم باللغة العربية"),
+            "satelliteWindow" to Schema.string(description = "تقييم جاهزية القمر الصناعي NTN باللغة العربية"),
+            "appOptimizationTip" to Schema.string(description = "نصيحة عملية لتحسين الأداء والبيانات باللغة العربية"),
+            "summary" to Schema.string(description = "ملخص هندسي دقيق باللغة العربية لحالة الشبكة والخطوات التالية")
         )
     )
 
     private val systemPrompt = content {
         text(
-            "You are ORBIT AI NETWORK MANAGER inside SMART ORBIT INTERNET. " +
-                "Analyze ONLY anonymized network telemetry and device compatibility metadata. " +
-                "Never fabricate live satellite links when hardware or carrier NTN is unavailable; " +
-                "clearly mark any simulated telemetry as SIMULATED. Provide precise, actionable telecom & 5G/NTN engineering guidance."
+            "أنت مدير الشبكات الذكي (ORBIT AI) داخل منصة سمارت أوربت للإنترنت الفضائي وشبكات 5G. " +
+                "حلّل فقط قياسات الشبكة الفعلية المجهولة الهوية وبيانات توافق الجهاز. " +
+                "التزم تماماً بالصدق التقني: لا تدّعِ وجود اتصال قمر صناعي فعلي إذا كان العتاد أو المشغّل لا يدعمه حالياً. " +
+                "أجب دائماً باللغة العربية الفصحى التقنية الواضحة والدقيقة."
         )
     }
 
@@ -139,26 +139,27 @@ class OrbitAiNetworkManager {
         compatibility: DeviceCompatibilityReport,
         anonymizeTelemetry: Boolean
     ): AiOptimizationReport {
-        val anonymizedCarrier = if (anonymizeTelemetry) "Redacted-Carrier" else compatibility.carrierName
+        val carrierContext = if (anonymizeTelemetry) "مشغّل محجوب للخصوصية" else compatibility.carrierName
         val prompt = """
-            Analyze this anonymized Smart Orbit telemetry snapshot and produce an optimization report:
-            - Active Network Type: ${telemetry.networkType.displayName}
-            - Connection Source: ${telemetry.connectionSource.displayName}
-            - Validated Internet: ${telemetry.isValidatedInternet}
-            - Bandwidth Constrained: ${telemetry.isBandwidthConstrained}
-            - Verified 5G: ${telemetry.is5gVerified}
-            - Live Satellite Active: ${telemetry.isSatelliteActive}
-            - SIMULATED Mode: ${telemetry.isSimulated}
-            - Download Mbps: ${telemetry.downloadMbps}
-            - Upload Mbps: ${telemetry.uploadMbps}
-            - Latency ms: ${telemetry.latencyMs ?: -1}
-            - Jitter ms: ${telemetry.jitterMs ?: -1}
-            - Packet Loss %: ${telemetry.packetLossPercent}
-            - Signal dBm: ${telemetry.signalDbm ?: 0} (${telemetry.signalQualityLabel})
-            - Device Tier: ${compatibility.tier.code} (${compatibility.tier.label})
-            - Supports 5G Hardware: ${compatibility.supports5gHardware}
-            - Supports Android Satellite Framework: ${compatibility.supportsAndroidSatelliteFramework}
-            - Carrier Context: $anonymizedCarrier
+            حلّل قياسات الشبكة الفعلية التالية وأصدر تقريراً هندسياً باللغة العربية بالكامل:
+            - نوع الشبكة النشطة: ${telemetry.networkType.displayName}
+            - مصدر الاتصال: ${telemetry.connectionSource.displayName}
+            - إنترنت موثّق فعلياً: ${telemetry.isValidatedInternet}
+            - واجهة الشبكة: ${telemetry.interfaceName} (MTU=${telemetry.mtu ?: -1})
+            - حالة DNS: ${telemetry.privateDnsStatus} (زمن DNS=${telemetry.dnsLatencyMs ?: -1} ms)
+            - نطاق ترددي مقيد: ${telemetry.isBandwidthConstrained}
+            - اتصال 5G موثّق: ${telemetry.is5gVerified}
+            - قمر صناعي فعلي نشط: ${telemetry.isSatelliteActive}
+            - سرعة التنزيل Mbps: ${telemetry.downloadMbps}
+            - سرعة الرفع Mbps: ${telemetry.uploadMbps}
+            - زمن الاستجابة RTT ms: ${telemetry.latencyMs ?: -1}
+            - التذبذب Jitter ms: ${telemetry.jitterMs ?: -1}
+            - فقدان الحزم %: ${telemetry.packetLossPercent}
+            - قوة الإشارة dBm: ${telemetry.signalDbm ?: 0} (${telemetry.signalQualityLabel})
+            - فئة الجهاز: ${compatibility.tier.code} (${compatibility.tier.label})
+            - يدعم عتاد 5G: ${compatibility.supports5gHardware}
+            - يدعم إطار أندرويد للأقمار الصناعية: ${compatibility.supportsAndroidSatelliteFramework}
+            - سياق المشغّل: $carrierContext
         """.trimIndent()
 
         val jsonString = runWithFallback(primaryStructuredModel, fallbackStructuredModel) { model ->
@@ -170,18 +171,18 @@ class OrbitAiNetworkManager {
         }
 
         if (jsonString.isBlank()) {
-            throw IllegalStateException("Gemini returned an empty optimization payload.")
+            throw IllegalStateException("أعاد محرك Gemini استجابة فارغة.")
         }
 
         val obj = JSONObject(jsonString)
         return AiOptimizationReport(
             recommendedNetwork = obj.optString("recommendedNetwork", telemetry.networkType.displayName),
-            healthScore = obj.optInt("healthScore", 70).coerceIn(0, 100),
-            anomalyStatus = obj.optString("anomalyStatus", "Nominal"),
-            powerProfile = obj.optString("powerProfile", "Balanced Modem Power"),
-            satelliteWindow = obj.optString("satelliteWindow", "Awaiting Carrier NTN Provisioning"),
-            appOptimizationTip = obj.optString("appOptimizationTip", "Use burst transfers on constrained links."),
-            summary = obj.optString("summary", "Telemetry analyzed cleanly.")
+            healthScore = obj.optInt("healthScore", 75).coerceIn(0, 100),
+            anomalyStatus = obj.optString("anomalyStatus", "الحالة طبيعية ومستقرة"),
+            powerProfile = obj.optString("powerProfile", "وضع الطاقة المتوازن"),
+            satelliteWindow = obj.optString("satelliteWindow", "بانتظار توفر إشارة NTN من المشغّل"),
+            appOptimizationTip = obj.optString("appOptimizationTip", "استمر على المسار الأرضي النشط لتحقيق أقل تأخير."),
+            summary = obj.optString("summary", "تم تحليل القياسات الفعلية للشبكة بنجاح.")
         )
     }
 
@@ -192,12 +193,13 @@ class OrbitAiNetworkManager {
         onChunk: (String) -> Unit
     ): String {
         val prompt = """
-            Telemetry context:
-            Network=${telemetry.networkType.displayName}, Source=${telemetry.connectionSource.displayName},
-            DL=${telemetry.downloadMbps}Mbps, RTT=${telemetry.latencyMs ?: -1}ms, Loss=${telemetry.packetLossPercent}%,
-            DeviceTier=${compatibility.tier.code} (${compatibility.tier.label}), Simulated=${telemetry.isSimulated}.
+            بيانات الاتصال الفعلية الحالية:
+            الشبكة=${telemetry.networkType.displayName}، المصدر=${telemetry.connectionSource.displayName}،
+            الواجهة=${telemetry.interfaceName}، التنزيل=${telemetry.downloadMbps} Mbps، الرفع=${telemetry.uploadMbps} Mbps،
+            الاستجابة=${telemetry.latencyMs ?: -1} ms، فقدان الحزم=${telemetry.packetLossPercent}%،
+            فئة الجهاز=${compatibility.tier.code} (${compatibility.tier.label}).
             
-            Engineering question from operator:
+            سؤال المستخدم (أجب بالعربية بوضوح ودقة):
             $question
         """.trimIndent()
 

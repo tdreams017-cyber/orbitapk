@@ -18,8 +18,11 @@ import com.example.model.NetworkType
 import com.example.model.SpeedTestResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.net.InetAddress
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -31,22 +34,50 @@ class Orbit5gEngine(private val context: Context) {
     private val telephonyManager =
         context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
 
+    @Volatile
+    private var latestOverrideNetworkType: Int = TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NONE
+
     private val probeClient = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
-        .writeTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
         .build()
+
+    init {
+        registerDisplayInfoObserver()
+    }
+
+    private fun registerDisplayInfoObserver() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && telephonyManager != null) {
+            val hasPhoneState = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_PHONE_STATE
+            ) == PackageManager.PERMISSION_GRANTED
+            if (hasPhoneState) {
+                runCatching {
+                    val cb = object : android.telephony.TelephonyCallback(),
+                        android.telephony.TelephonyCallback.DisplayInfoListener {
+                        override fun onDisplayInfoChanged(displayInfo: TelephonyDisplayInfo) {
+                            latestOverrideNetworkType = displayInfo.overrideNetworkType
+                        }
+                    }
+                    telephonyManager?.registerTelephonyCallback(context.mainExecutor, cb)
+                }
+            }
+        }
+    }
 
     fun readCurrentTelemetry(
         satelliteObs: SatelliteLinkObservation,
         measuredDownloadMbps: Double? = null,
         measuredUploadMbps: Double? = null,
         measuredLatencyMs: Long? = null,
+        measuredDnsLatencyMs: Long? = null,
         measuredJitterMs: Long? = null,
         measuredPacketLoss: Double = 0.0
     ): LiveTelemetry {
-        val activeNet = connectivityManager.activeNetwork
-        val caps = activeNet?.let { connectivityManager.getNetworkCapabilities(it) }
+        val activeNet = connectivityManager.boundNetworkForProcess ?: connectivityManager.activeNetwork
+        val caps = activeNet?.let { runCatching { connectivityManager.getNetworkCapabilities(it) }.getOrNull() }
 
         val hasPhoneState = ContextCompat.checkSelfPermission(
             context,
@@ -56,8 +87,8 @@ class Orbit5gEngine(private val context: Context) {
         val carrierName = runCatching {
             telephonyManager?.networkOperatorName?.takeIf { it.isNotBlank() }
                 ?: telephonyManager?.simOperatorName?.takeIf { it.isNotBlank() }
-                ?: "Unknown Carrier"
-        }.getOrDefault("Unknown Carrier")
+                ?: "غير متاح"
+        }.getOrDefault("غير متاح")
 
         val isWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
         val isCellular = caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
@@ -72,7 +103,7 @@ class Orbit5gEngine(private val context: Context) {
             )
             isCellular -> detectVerifiedCellularGeneration(hasPhoneState)
             isWifi -> Triple(NetworkType.WIFI, ConnectionSource.WIFI_BACKHAUL, false)
-            isEthernet -> Triple(NetworkType.ETHERNET, ConnectionSource.WIFI_BACKHAUL, false)
+            isEthernet -> Triple(NetworkType.ETHERNET, ConnectionSource.ETHERNET_BACKHAUL, false)
             else -> Triple(NetworkType.OFFLINE, ConnectionSource.DISCONNECTED, false)
         }
 
@@ -81,16 +112,27 @@ class Orbit5gEngine(private val context: Context) {
         } else {
             null
         }
-        val bars = signalStrengthObj?.level ?: if (caps != null && satelliteObs.hasInternet) 3 else 0
-        val estimatedDbm = when {
-            isWifi -> -54
-            isCellular || isSatellite -> when (bars) {
-                4 -> -78
-                3 -> -89
-                2 -> -101
-                1 -> -112
-                else -> null
-            }
+        val realCellDbm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching {
+                signalStrengthObj?.cellSignalStrengths
+                    ?.firstOrNull()
+                    ?.dbm
+                    ?.takeIf { it in -145..-30 }
+            }.getOrNull()
+        } else {
+            null
+        }
+
+        val bars = when {
+            isWifi && satelliteObs.signalStrengthDbm != null -> dbmToBars(satelliteObs.signalStrengthDbm)
+            isCellular || isSatellite -> signalStrengthObj?.level ?: if (satelliteObs.hasInternet) 3 else 0
+            caps != null && satelliteObs.hasInternet -> 4
+            else -> 0
+        }
+
+        val effectiveDbm = when {
+            isWifi -> satelliteObs.signalStrengthDbm
+            isCellular || isSatellite -> realCellDbm ?: satelliteObs.signalStrengthDbm
             else -> null
         }
 
@@ -106,18 +148,19 @@ class Orbit5gEngine(private val context: Context) {
         }.getOrDefault(0L)
 
         val qualityLabel = when {
-            !satelliteObs.hasInternet -> "No Link"
-            bars >= 4 -> "Excellent"
-            bars == 3 -> "Good"
-            bars == 2 -> "Fair"
-            else -> "Weak"
+            !satelliteObs.hasInternet -> "لا يوجد اتصال"
+            bars >= 4 -> "ممتاز"
+            bars == 3 -> "جيد"
+            bars == 2 -> "متوسط"
+            else -> "ضعيف"
         }
 
         val radioDetail = buildString {
             append(networkType.displayName)
-            if (satelliteObs.isBandwidthConstrained) append(" • Bandwidth-Constrained")
-            if (satelliteObs.isValidated) append(" • Validated Internet")
-            else if (satelliteObs.hasInternet) append(" • Captive/Unvalidated")
+            if (satelliteObs.interfaceName != "—") append(" • ${satelliteObs.interfaceName}")
+            if (satelliteObs.isBandwidthConstrained) append(" • نطاق مقيد")
+            if (satelliteObs.isValidated) append(" • إنترنت موثّق")
+            else if (satelliteObs.hasInternet) append(" • بانتظار التحقق")
         }
 
         return LiveTelemetry(
@@ -127,23 +170,37 @@ class Orbit5gEngine(private val context: Context) {
             isMetered = satelliteObs.isMetered,
             networkType = networkType,
             connectionSource = source,
-            signalDbm = estimatedDbm,
+            signalDbm = effectiveDbm,
             signalQualityLabel = qualityLabel,
             signalLevelBars = bars,
             latencyMs = measuredLatencyMs,
+            dnsLatencyMs = measuredDnsLatencyMs,
             jitterMs = measuredJitterMs,
             packetLossPercent = measuredPacketLoss,
             downloadMbps = (dlMbps * 100.0).roundToInt() / 100.0,
             uploadMbps = (ulMbps * 100.0).roundToInt() / 100.0,
             dataUsedBytes = totalBytes,
             carrierName = if (isWifi) "Wi-Fi ($carrierName)" else carrierName,
+            interfaceName = satelliteObs.interfaceName,
+            localIpAddress = satelliteObs.localIpAddress,
+            dnsServers = satelliteObs.dnsServers,
+            privateDnsStatus = satelliteObs.privateDnsStatus,
+            mtu = satelliteObs.mtu,
+            availableTransports = satelliteObs.availableTransports,
+            activeRouteMode = satelliteObs.activeRouteMode,
             is5gVerified = is5gVerified,
             isSatelliteActive = isSatellite,
-            isSimulated = false,
             handoverState = if (isSatellite) HandoverState.SATELLITE_ACTIVE else satelliteObs.handoverState,
             activeRadioDetail = radioDetail,
             timestampEpochMs = System.currentTimeMillis()
         )
+    }
+
+    private fun dbmToBars(dbm: Int): Int = when {
+        dbm >= -60 -> 4
+        dbm >= -72 -> 3
+        dbm >= -85 -> 2
+        else -> 1
     }
 
     private fun detectVerifiedCellularGeneration(hasPhoneState: Boolean): Triple<NetworkType, ConnectionSource, Boolean> {
@@ -152,17 +209,22 @@ class Orbit5gEngine(private val context: Context) {
         }
         val dataType = runCatching { telephonyManager?.dataNetworkType ?: TelephonyManager.NETWORK_TYPE_UNKNOWN }
             .getOrDefault(TelephonyManager.NETWORK_TYPE_UNKNOWN)
-        return when (dataType) {
-            TelephonyManager.NETWORK_TYPE_NR ->
+        return when {
+            latestOverrideNetworkType == TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_ADVANCED ->
+                Triple(NetworkType.FIVE_G_ADVANCED, ConnectionSource.TERRESTRIAL_5G, true)
+            latestOverrideNetworkType == TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_NSA ->
+                Triple(NetworkType.FIVE_G_NR_NSA, ConnectionSource.TERRESTRIAL_5G, true)
+            dataType == TelephonyManager.NETWORK_TYPE_NR ->
                 Triple(NetworkType.FIVE_G_NR_SA, ConnectionSource.TERRESTRIAL_5G, true)
-            TelephonyManager.NETWORK_TYPE_LTE ->
+            dataType == TelephonyManager.NETWORK_TYPE_LTE ->
                 Triple(NetworkType.FOUR_G_LTE, ConnectionSource.TERRESTRIAL_4G, false)
             else ->
                 Triple(NetworkType.FOUR_G_LTE, ConnectionSource.TERRESTRIAL_4G, false)
         }
     }
 
-    suspend fun verifyRealInternetReachability(): Pair<Boolean, Long?> = withContext(Dispatchers.IO) {
+    suspend fun verifyRealInternetReachability(): Triple<Boolean, Long?, Long?> = withContext(Dispatchers.IO) {
+        val dnsMs = measureDnsLookupMs("connectivitycheck.gstatic.com")
         val start = System.nanoTime()
         return@withContext try {
             val req = Request.Builder()
@@ -170,16 +232,27 @@ class Orbit5gEngine(private val context: Context) {
                 .head()
                 .build()
             probeClient.newCall(req).execute().use { resp ->
-                val elapsedMs = (System.nanoTime() - start) / 1_000_000L
+                val elapsedMs = ((System.nanoTime() - start) / 1_000_000L).coerceAtLeast(1L)
                 val ok = resp.code in 200..299
-                ok to elapsedMs
+                Triple(ok, elapsedMs, dnsMs)
             }
         } catch (_: Exception) {
-            false to null
+            Triple(false, null, dnsMs)
         }
     }
 
-    suspend fun runRealSpeedAndLatencyTest(): SpeedTestResult = withContext(Dispatchers.IO) {
+    private fun measureDnsLookupMs(host: String): Long? {
+        return try {
+            val start = System.nanoTime()
+            InetAddress.getAllByName(host)
+            ((System.nanoTime() - start) / 1_000_000L).coerceAtLeast(1L)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun runRealSpeedAndLatencyTest(dataSaverOnConstrained: Boolean = true): SpeedTestResult = withContext(Dispatchers.IO) {
+        val dnsMs = measureDnsLookupMs("connectivitycheck.gstatic.com") ?: 0L
         val samples = mutableListOf<Long>()
         var failures = 0
         val probeCount = 4
@@ -205,24 +278,30 @@ class Orbit5gEngine(private val context: Context) {
         }
         val packetLoss = (failures.toDouble() / probeCount.toDouble()) * 100.0
 
-        // Real HTTPS payload throughput probe using Google static connectivity endpoint
-        val dlMbps = measureHttpsDownloadMbps()
-        val caps = connectivityManager.activeNetwork?.let { connectivityManager.getNetworkCapabilities(it) }
-        val reportedUlMbps = ((caps?.linkUpstreamBandwidthKbps ?: 0) / 1000.0)
-        val ulMbps = if (reportedUlMbps > 0.0) reportedUlMbps else (dlMbps * 0.25)
+        val activeNet = connectivityManager.boundNetworkForProcess ?: connectivityManager.activeNetwork
+        val caps = activeNet?.let { runCatching { connectivityManager.getNetworkCapabilities(it) }.getOrNull() }
+        val isSat = Build.VERSION.SDK_INT >= 35 && caps != null &&
+            runCatching { caps.hasTransport(NetworkCapabilities.TRANSPORT_SATELLITE) }.getOrDefault(false)
+        val constrained = Build.VERSION.SDK_INT >= 36 && caps != null &&
+            runCatching { !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_BANDWIDTH_CONSTRAINED) }.getOrDefault(isSat)
+
+        val dlBytes = if (constrained && dataSaverOnConstrained) 262_144 else 1_048_576
+        val (dlMbps, probeUsed) = measureHttpsDownloadMbps(dlBytes)
+
+        val ulBytes = if (constrained && dataSaverOnConstrained) 65_536 else 262_144
+        val measuredUl = measureHttpsUploadMbps(ulBytes)
+        val ulMbps = measuredUl ?: (((caps?.linkUpstreamBandwidthKbps ?: 0) / 1000.0).coerceAtLeast(0.0))
 
         val obs = if (caps != null) {
-            val isSat = Build.VERSION.SDK_INT >= 35 &&
-                runCatching { caps.hasTransport(NetworkCapabilities.TRANSPORT_SATELLITE) }.getOrDefault(false)
             SatelliteLinkObservation(
                 hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
                 isValidated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
                 isSatelliteTransport = isSat,
-                isBandwidthConstrained = false,
-                isMetered = false,
+                isBandwidthConstrained = constrained,
+                isMetered = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED),
                 downstreamKbps = caps.linkDownstreamBandwidthKbps,
                 upstreamKbps = caps.linkUpstreamBandwidthKbps,
-                handoverState = HandoverState.TERRESTRIAL_ACTIVE
+                handoverState = if (isSat) HandoverState.SATELLITE_ACTIVE else HandoverState.TERRESTRIAL_ACTIVE
             )
         } else {
             SatelliteLinkObservation(false, false, false, false, false, 0, 0, HandoverState.IDLE)
@@ -233,38 +312,65 @@ class Orbit5gEngine(private val context: Context) {
             downloadMbps = (dlMbps * 100.0).roundToInt() / 100.0,
             uploadMbps = (ulMbps * 100.0).roundToInt() / 100.0,
             latencyMs = avgLatency,
+            dnsLatencyMs = dnsMs,
             jitterMs = jitter,
             packetLossPercent = (packetLoss * 10.0).roundToInt() / 10.0,
             networkTypeLabel = telemetry.networkType.displayName,
-            probeEndpoint = "gstatic.com / cloud-probe",
-            isSimulated = false
+            probeEndpoint = probeUsed
         )
     }
 
-    private fun measureHttpsDownloadMbps(): Double {
-        return try {
-            val url = "https://www.google.com/images/branding/googlelogo/2x/googlelogo_color_272x92dp.png"
-            val req = Request.Builder().url(url).get().build()
-            val startNs = System.nanoTime()
-            var totalBytes = 0L
-            probeClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return 0.0
-                val body = resp.body ?: return 0.0
-                val buf = ByteArray(8192)
-                body.byteStream().use { stream ->
-                    while (true) {
-                        val read = stream.read(buf)
-                        if (read == -1) break
-                        totalBytes += read
+    private fun measureHttpsDownloadMbps(targetBytes: Int): Pair<Double, String> {
+        val candidates = listOf(
+            "https://speed.cloudflare.com/__down?bytes=$targetBytes" to "speed.cloudflare.com",
+            "https://www.google.com/images/branding/googlelogo/2x/googlelogo_color_272x92dp.png" to "google.com (احتياطي)"
+        )
+        for ((url, label) in candidates) {
+            try {
+                val req = Request.Builder().url(url).get().build()
+                val startNs = System.nanoTime()
+                var totalBytes = 0L
+                probeClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use
+                    val body = resp.body ?: return@use
+                    val buf = ByteArray(16384)
+                    body.byteStream().use { stream ->
+                        while (true) {
+                            val read = stream.read(buf)
+                            if (read == -1) break
+                            totalBytes += read
+                        }
                     }
                 }
+                if (totalBytes > 0L) {
+                    val elapsedSec = ((System.nanoTime() - startNs) / 1_000_000_000.0).coerceAtLeast(0.005)
+                    val mbps = ((totalBytes * 8.0) / elapsedSec) / 1_000_000.0
+                    return mbps to label
+                }
+            } catch (_: Exception) {
+                // Try fallback
             }
-            val elapsedSec = ((System.nanoTime() - startNs) / 1_000_000_000.0).coerceAtLeast(0.005)
-            val bits = totalBytes * 8.0
-            (bits / elapsedSec) / 1_000_000.0
+        }
+        val caps = connectivityManager.activeNetwork?.let { connectivityManager.getNetworkCapabilities(it) }
+        return ((caps?.linkDownstreamBandwidthKbps ?: 0) / 1000.0) to "تقدير النظام"
+    }
+
+    private fun measureHttpsUploadMbps(payloadBytes: Int): Double? {
+        return try {
+            val data = ByteArray(payloadBytes) { 0x4F }
+            val body = data.toRequestBody("application/octet-stream".toMediaType())
+            val req = Request.Builder()
+                .url("https://speed.cloudflare.com/__up")
+                .post(body)
+                .build()
+            val startNs = System.nanoTime()
+            probeClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val elapsedSec = ((System.nanoTime() - startNs) / 1_000_000_000.0).coerceAtLeast(0.005)
+                ((payloadBytes * 8.0) / elapsedSec) / 1_000_000.0
+            }
         } catch (_: Exception) {
-            val caps = connectivityManager.activeNetwork?.let { connectivityManager.getNetworkCapabilities(it) }
-            ((caps?.linkDownstreamBandwidthKbps ?: 0) / 1000.0)
+            null
         }
     }
 }

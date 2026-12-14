@@ -72,9 +72,9 @@ fun DevicesScreen(
     ) {
         item {
             SectionHeader(
-                overline = "DEVICE COMPATIBILITY ENGINE",
-                title = "Hardware & Modem Audit",
-                subtitle = "Classifies smartphones into Tiers A–E based on real Android OS, baseband, carrier, and SatelliteManager checks."
+                overline = "محرك توافق الأجهزة",
+                title = "فحص العتاد والمودم الفعلي",
+                subtitle = "يصنّف الجهاز إلى الفئات A–E بناءً على الفحص الحقيقي للنظام والمودم والشريحة."
             )
         }
 
@@ -95,18 +95,20 @@ fun DevicesScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    SpecRow("Android OS", compatibility.androidVersion)
-                    SpecRow("Hardware / ABI", "${compatibility.hardware} • ${compatibility.abis.firstOrNull() ?: "N/A"}")
-                    SpecRow("Cellular Baseband", if (compatibility.hasCellularTelephony) "Present" else "Absent")
-                    SpecRow("5G Modem Support", if (compatibility.supports5gHardware) "Supported" else "Not Reported")
-                    SpecRow("Android Satellite Framework", if (compatibility.supportsAndroidSatelliteFramework) "API 35+ Ready" else "Unavailable (< API 35)")
-                    SpecRow("NTN Capability", if (compatibility.supportsNtn) "Capable" else "Terrestrial Only")
-                    SpecRow("Carrier / PLMN", "${compatibility.carrierName} (${compatibility.carrierPlmn})")
-                    SpecRow("Bands", compatibility.supportedBandsSummary)
+                    SpecRow("نظام التشغيل", compatibility.androidVersion)
+                    SpecRow("العتاد / المعالج", "${compatibility.hardware} • ${compatibility.abis.firstOrNull() ?: "غير متاح"}")
+                    SpecRow("المودم الخلوي", if (compatibility.hasCellularTelephony) "متوفر" else "غير متوفر")
+                    SpecRow("حالة شريحة SIM", compatibility.simStateLabel)
+                    SpecRow("بيانات الجوال", if (compatibility.mobileDataEnabled) "مفعّلة" else "معطّلة / غير مقروءة")
+                    SpecRow("دعم مودم 5G", if (compatibility.supports5gHardware) "مدعوم" else "غير متوفر")
+                    SpecRow("إطار أندرويد الفضائي", if (compatibility.supportsAndroidSatelliteFramework) "جاهز (API 35+)" else "غير متاح (< API 35)")
+                    SpecRow("قدرة NTN", if (compatibility.supportsNtn) "مدعوم بالنظام" else "أرضي فقط")
+                    SpecRow("المشغّل / PLMN", "${compatibility.carrierName} (${compatibility.carrierPlmn})")
+                    SpecRow("النطاقات المدعومة", compatibility.supportedBandsSummary)
 
                     if (compatibility.oemRestrictions.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(4.dp))
-                        Text("OEM / Permission Findings:", style = MaterialTheme.typography.labelMedium, color = TelemetryAmber)
+                        Text("ملاحظات النظام والأذونات:", style = MaterialTheme.typography.labelMedium, color = TelemetryAmber)
                         compatibility.oemRestrictions.forEach { restriction ->
                             Text("• $restriction", style = MaterialTheme.typography.bodyMedium)
                         }
@@ -118,16 +120,16 @@ fun DevicesScreen(
                             onClick = onRescanDevice,
                             modifier = Modifier.testTag("rescan_device_button")
                         ) {
-                            Icon(Icons.Filled.Refresh, contentDescription = "Rescan Device")
+                            Icon(Icons.Filled.Refresh, contentDescription = "إعادة فحص الجهاز")
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Rescan & Sync")
+                            Text("إعادة الفحص والمزامنة")
                         }
                         OutlinedButton(
                             onClick = {
                                 phonePermissionLauncher.launch(Manifest.permission.READ_PHONE_STATE)
                             }
                         ) {
-                            Text("Inspect Modem")
+                            Text("منح إذن فحص المودم")
                         }
                     }
                 }
@@ -136,8 +138,8 @@ fun DevicesScreen(
 
         item {
             SectionHeader(
-                overline = "SYNCED FLEET",
-                title = "Audited Devices (Cloud)"
+                overline = "الأسطول المتزامن",
+                title = "الأجهزة المفحوصة في السحابة"
             )
         }
 
@@ -168,7 +170,7 @@ fun DevicesScreen(
                                 shape = MaterialTheme.shapes.small
                             ) {
                                 Text(
-                                    text = "Tier ${device.compatibilityTier}",
+                                    text = "الفئة ${device.compatibilityTier}",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = OrbitalCyan,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
@@ -194,9 +196,9 @@ fun LogsScreen(
     ) {
         item {
             SectionHeader(
-                overline = "CONNECTION HISTORY",
-                title = "Telemetry & Handover Logs",
-                subtitle = "Real-time Firestore records scoped strictly to your authenticated Google UID."
+                overline = "سجل الاتصالات الفعلي",
+                title = "القياسات وحالات التسليم",
+                subtitle = "سجلات فورية محفوظة في Firestore ومقيدة حصراً بحسابك."
             )
         }
 
@@ -213,7 +215,7 @@ fun LogsScreen(
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                         ) {
                             Text(
-                                text = "No connection logs yet. Tap CONNECT NOW on Home or run a Speed Test to record telemetry.",
+                                text = "لا توجد سجلات اتصال بعد. اضغط «اتصل الآن» في الرئيسية أو شغّل اختبار السرعة لتسجيل القياسات الفعلية.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(16.dp)
@@ -224,10 +226,7 @@ fun LogsScreen(
                     items(logsState.data, key = { it.id.ifBlank { it.hashCode().toString() } }) { log ->
                         Card(
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                            border = BorderStroke(
-                                1.dp,
-                                if (log.simulated) TelemetryAmber.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant
-                            )
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                         ) {
                             Row(
                                 modifier = Modifier
@@ -236,19 +235,10 @@ fun LogsScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Text(log.networkType, style = MaterialTheme.typography.titleMedium)
-                                        if (log.simulated) {
-                                            Text(
-                                                text = "SIMULATED",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = TelemetryAmber
-                                            )
-                                        }
-                                    }
+                                    Text(log.networkType, style = MaterialTheme.typography.titleMedium)
                                     Text(log.connectionSource, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Text(
-                                        text = "DL ${log.downloadMbps} Mbps • UL ${log.uploadMbps} Mbps • RTT ${log.latencyMs} ms • Tier ${log.compatibilityTier}",
+                                        text = "تنزيل ${log.downloadMbps} Mbps • رفع ${log.uploadMbps} Mbps • استجابة ${log.latencyMs} ms • الفئة ${log.compatibilityTier}",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = OrbitalCyan
                                     )
@@ -260,7 +250,7 @@ fun LogsScreen(
                                     onClick = { onDeleteLog(log.id) },
                                     modifier = Modifier.testTag("delete_log_${log.id}")
                                 ) {
-                                    Icon(Icons.Filled.Delete, contentDescription = "Delete log entry", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Icon(Icons.Filled.Delete, contentDescription = "حذف السجل", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
@@ -278,9 +268,7 @@ fun SettingsScreen(
     onToggleBatteryConservation: (Boolean) -> Unit,
     onToggleAutoFallback: (Boolean) -> Unit,
     onToggleAnonymize: (Boolean) -> Unit,
-    onToggleSimulated: (Boolean) -> Unit,
-    onToggleDarkTheme: (Boolean) -> Unit,
-    onToggleArabicLabels: (Boolean) -> Unit
+    onToggleDarkTheme: (Boolean) -> Unit
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -289,16 +277,16 @@ fun SettingsScreen(
     ) {
         item {
             SectionHeader(
-                overline = "NETWORK PREFERENCES",
-                title = "Connection & Privacy Controls",
-                subtitle = "Persisted locally via Jetpack DataStore and synced to your security profile."
+                overline = "تفضيلات الشبكة",
+                title = "إعدادات الاتصال والخصوصية",
+                subtitle = "تُحفظ محلياً عبر Jetpack DataStore وتتم مزامنتها مع ملفك الأمني."
             )
         }
 
         item {
             SettingSwitchCard(
-                title = "Constrained Satellite Data Saver",
-                subtitle = "Burst transfers and compress payloads on bandwidth-constrained NTN links.",
+                title = "موفر البيانات على الشبكات المقيدة",
+                subtitle = "تقليل حجم حزم الاختبار وضغط الطلبات على روابط الأقمار الصناعية المقيدة.",
                 checked = preferences.dataSaverOnConstrained,
                 onCheckedChange = onToggleDataSaver,
                 tag = "setting_data_saver"
@@ -306,8 +294,8 @@ fun SettingsScreen(
         }
         item {
             SettingSwitchCard(
-                title = "Modem Battery Conservation",
-                subtitle = "Reduce background telemetry probe frequency to preserve device battery.",
+                title = "الحفاظ على بطارية المودم",
+                subtitle = "تقليل تكرار الفحوصات الخلفية لإطالة عمر البطارية.",
                 checked = preferences.batteryConservationMode,
                 onCheckedChange = onToggleBatteryConservation,
                 tag = "setting_battery"
@@ -315,8 +303,8 @@ fun SettingsScreen(
         }
         item {
             SettingSwitchCard(
-                title = "Auto-Fallback to Terrestrial (with Consent)",
-                subtitle = "Automatically connect to verified 5G/4G/Wi-Fi when satellite is unavailable.",
+                title = "التحويل التلقائي للشبكة الأرضية (بموافقة مسبقة)",
+                subtitle = "الاتصال التلقائي بشبكة 5G أو 4G أو Wi-Fi الفعلية عند عدم توفر قمر صناعي.",
                 checked = preferences.autoFallbackWithConsent,
                 onCheckedChange = onToggleAutoFallback,
                 tag = "setting_auto_fallback"
@@ -324,8 +312,8 @@ fun SettingsScreen(
         }
         item {
             SettingSwitchCard(
-                title = "Anonymize AI Telemetry",
-                subtitle = "Strip carrier/device identifiers before sending metrics to Orbit AI Manager.",
+                title = "إخفاء هوية القياسات عن الذكاء الاصطناعي",
+                subtitle = "حذف اسم المشغّل ومعرّفات الجهاز قبل إرسال القياسات لمحرك Gemini.",
                 checked = preferences.anonymizeTelemetry,
                 onCheckedChange = onToggleAnonymize,
                 tag = "setting_anonymize"
@@ -333,29 +321,11 @@ fun SettingsScreen(
         }
         item {
             SettingSwitchCard(
-                title = "SIMULATED Satellite Sandbox Mode",
-                subtitle = "Test NTN handover and constrained bandwidth behavior (always marked SIMULATED).",
-                checked = preferences.simulatedSandboxEnabled,
-                onCheckedChange = onToggleSimulated,
-                tag = "setting_simulated"
-            )
-        }
-        item {
-            SettingSwitchCard(
-                title = "Deep Orbital Dark Theme",
-                subtitle = "High-contrast obsidian aerospace UI palette.",
+                title = "الوضع الليلي العميق",
+                subtitle = "واجهة فضائية عالية التباين لراحة العين وتوفير طاقة الشاشة.",
                 checked = preferences.darkTheme,
                 onCheckedChange = onToggleDarkTheme,
                 tag = "setting_dark_theme"
-            )
-        }
-        item {
-            SettingSwitchCard(
-                title = "Bilingual Arabic Action Labels",
-                subtitle = "Display Arabic labels alongside English aerospace telemetry.",
-                checked = preferences.arabicLabelsEnabled,
-                onCheckedChange = onToggleArabicLabels,
-                tag = "setting_arabic_labels"
             )
         }
     }
@@ -376,8 +346,8 @@ fun AccountScreen(
     ) {
         item {
             SectionHeader(
-                overline = "ACCOUNT, SECURITY & INFRASTRUCTURE",
-                title = "Zero-Trust & Free Access Model"
+                overline = "الحساب والأمان والبنية التحتية",
+                title = "نموذج الثقة الصفرية والوصول المجاني"
             )
         }
 
@@ -387,18 +357,18 @@ fun AccountScreen(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(userDisplayName ?: "Orbit Operator", style = MaterialTheme.typography.titleLarge)
-                    Text(userEmail ?: "Google Authenticated Account", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("UID: $userId", style = MaterialTheme.typography.labelMedium, color = OrbitalCyan)
+                    Text(userDisplayName ?: "مشغّل أوربت", style = MaterialTheme.typography.titleLarge)
+                    Text(userEmail ?: "حساب Google موثّق", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("المعرّف UID: $userId", style = MaterialTheme.typography.labelMedium, color = OrbitalCyan)
                     Spacer(modifier = Modifier.height(6.dp))
                     Button(
                         onClick = onSignOut,
                         colors = ButtonDefaults.buttonColors(containerColor = TelemetryCrimson),
                         modifier = Modifier.testTag("sign_out_button")
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Sign Out")
+                        Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "تسجيل الخروج")
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Sign Out")
+                        Text("تسجيل الخروج")
                     }
                 }
             }
@@ -411,14 +381,14 @@ fun AccountScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "FREE CONNECTIVITY INFRASTRUCTURE ($0 USER SUBSCRIPTION)",
+                        text = "بنية الاتصال المجانية للمستخدم (0$ اشتراك)",
                         style = MaterialTheme.typography.labelMedium,
                         color = TelemetryEmerald
                     )
                     Text(
-                        text = "• No consumer subscription fees.\n" +
-                            "• Funded via Universal Connectivity Grants, NGO/Public-Sector Sponsorships, MNO Zero-Rating Agreements, and Sponsored Enterprise Data Pools.\n" +
-                            "• Strict separation: Cloud Control Plane (Google Cloud Run / GKE / BigQuery / Firebase) vs Space Segment (LEO Constellations / AST SpaceMobile / Starlink D2C) vs Telecom Carriers vs Android Satellite APIs.",
+                        text = "• لا توجد رسوم اشتراك شهرية على المستخدم النهائي.\n" +
+                            "• التمويل عبر منح الاتصال الشامل، وشراكات التغطية المجانية مع المشغّلين (Zero-Rating)، وحصص المؤسسات المدعومة.\n" +
+                            "• فصل واضح بين: البنية السحابية (Google Cloud / Firebase) والقطاع الفضائي (AST SpaceMobile / Starlink D2C) ومشغّلي الاتصالات وواجهات أندرويد.",
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
@@ -432,15 +402,15 @@ fun AccountScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Security, contentDescription = "Security Posture", tint = OrbitalCyan)
+                        Icon(Icons.Filled.Security, contentDescription = "حالة الأمان", tint = OrbitalCyan)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Zero-Trust Privacy Guarantees", style = MaterialTheme.typography.titleMedium)
+                        Text("ضمانات الخصوصية والأمان", style = MaterialTheme.typography.titleMedium)
                     }
                     Text(
-                        text = "• TLS 1.3 transport encryption & Firebase App Check attestation.\n" +
-                            "• Zero collection of browsing traffic content or Wi-Fi passwords.\n" +
-                            "• No Cloud/Satellite API keys embedded inside APK.\n" +
-                            "• Immutable Firestore security audit trail scoped to owner UID.",
+                        text = "• تشفير TLS 1.3 والتحقق عبر Firebase App Check.\n" +
+                            "• عدم جمع محتوى التصفح أو كلمات مرور شبكات Wi-Fi نهائياً.\n" +
+                            "• عدم تضمين أي مفاتيح أو أسرار فضائية حساسة داخل التطبيق.\n" +
+                            "• سجل تدقيق أمني غير قابل للتعديل مقيد بمعرّف حسابك فقط.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -450,8 +420,8 @@ fun AccountScreen(
 
         item {
             SectionHeader(
-                overline = "IMMUTABLE AUDIT TRAIL",
-                title = "Security & Auth Events"
+                overline = "سجل التدقيق الأمني",
+                title = "أحداث الأمان والمصادقة"
             )
         }
 
