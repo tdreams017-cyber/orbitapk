@@ -37,6 +37,18 @@ class Orbit5gEngine(private val context: Context) {
     @Volatile
     private var latestOverrideNetworkType: Int = TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NONE
 
+    @Volatile
+    private var latestSignalBars: Int = -1
+
+    @Volatile
+    private var latestSignalDbm: Int? = null
+
+    @Volatile
+    private var latestServiceStateNtn: Boolean = false
+
+    @Volatile
+    private var telephonyCallbackRegistered: Boolean = false
+
     private val probeClient = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
@@ -44,10 +56,11 @@ class Orbit5gEngine(private val context: Context) {
         .build()
 
     init {
-        registerDisplayInfoObserver()
+        refreshTelephonyListeners()
     }
 
-    private fun registerDisplayInfoObserver() {
+    fun refreshTelephonyListeners() {
+        if (telephonyCallbackRegistered) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && telephonyManager != null) {
             val hasPhoneState = ContextCompat.checkSelfPermission(
                 context,
@@ -56,12 +69,31 @@ class Orbit5gEngine(private val context: Context) {
             if (hasPhoneState) {
                 runCatching {
                     val cb = object : android.telephony.TelephonyCallback(),
-                        android.telephony.TelephonyCallback.DisplayInfoListener {
+                        android.telephony.TelephonyCallback.DisplayInfoListener,
+                        android.telephony.TelephonyCallback.SignalStrengthsListener,
+                        android.telephony.TelephonyCallback.ServiceStateListener {
                         override fun onDisplayInfoChanged(displayInfo: TelephonyDisplayInfo) {
                             latestOverrideNetworkType = displayInfo.overrideNetworkType
                         }
+
+                        override fun onSignalStrengthsChanged(signalStrength: android.telephony.SignalStrength) {
+                            latestSignalBars = signalStrength.level.coerceIn(0, 4)
+                            latestSignalDbm = signalStrength.cellSignalStrengths
+                                .firstOrNull()
+                                ?.dbm
+                                ?.takeIf { it in -145..-30 }
+                        }
+
+                        override fun onServiceStateChanged(serviceState: android.telephony.ServiceState) {
+                            if (Build.VERSION.SDK_INT >= 35) {
+                                latestServiceStateNtn = runCatching {
+                                    serviceState.isUsingNonTerrestrialNetwork
+                                }.getOrDefault(false)
+                            }
+                        }
                     }
                     telephonyManager?.registerTelephonyCallback(context.mainExecutor, cb)
+                    telephonyCallbackRegistered = true
                 }
             }
         }
@@ -93,7 +125,7 @@ class Orbit5gEngine(private val context: Context) {
         val isWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
         val isCellular = caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
         val isEthernet = caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true
-        val isSatellite = satelliteObs.isSatelliteTransport
+        val isSatellite = satelliteObs.isSatelliteTransport || latestServiceStateNtn
 
         val (networkType, source, is5gVerified) = when {
             isSatellite -> Triple(
@@ -112,7 +144,7 @@ class Orbit5gEngine(private val context: Context) {
         } else {
             null
         }
-        val realCellDbm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val realCellDbm = latestSignalDbm ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             runCatching {
                 signalStrengthObj?.cellSignalStrengths
                     ?.firstOrNull()
@@ -125,7 +157,12 @@ class Orbit5gEngine(private val context: Context) {
 
         val bars = when {
             isWifi && satelliteObs.signalStrengthDbm != null -> dbmToBars(satelliteObs.signalStrengthDbm)
-            isCellular || isSatellite -> signalStrengthObj?.level ?: if (satelliteObs.hasInternet) 3 else 0
+            isCellular || isSatellite -> when {
+                latestSignalBars >= 0 -> latestSignalBars
+                signalStrengthObj != null -> signalStrengthObj.level
+                satelliteObs.hasInternet -> 3
+                else -> 0
+            }
             caps != null && satelliteObs.hasInternet -> 4
             else -> 0
         }
@@ -148,7 +185,7 @@ class Orbit5gEngine(private val context: Context) {
         }.getOrDefault(0L)
 
         val qualityLabel = when {
-            !satelliteObs.hasInternet -> "لا يوجد اتصال"
+            !satelliteObs.hasInternet && !isSatellite -> "لا يوجد اتصال"
             bars >= 4 -> "ممتاز"
             bars == 3 -> "جيد"
             bars == 2 -> "متوسط"
@@ -158,7 +195,7 @@ class Orbit5gEngine(private val context: Context) {
         val radioDetail = buildString {
             append(networkType.displayName)
             if (satelliteObs.interfaceName != "—") append(" • ${satelliteObs.interfaceName}")
-            if (satelliteObs.isBandwidthConstrained) append(" • نطاق مقيد")
+            if (satelliteObs.isBandwidthConstrained || isSatellite) append(" • نطاق NTN مقيد")
             if (satelliteObs.isValidated) append(" • إنترنت موثّق")
             else if (satelliteObs.hasInternet) append(" • بانتظار التحقق")
         }
@@ -166,7 +203,7 @@ class Orbit5gEngine(private val context: Context) {
         return LiveTelemetry(
             isConnected = satelliteObs.hasInternet,
             isValidatedInternet = satelliteObs.isValidated,
-            isBandwidthConstrained = satelliteObs.isBandwidthConstrained,
+            isBandwidthConstrained = satelliteObs.isBandwidthConstrained || isSatellite,
             isMetered = satelliteObs.isMetered,
             networkType = networkType,
             connectionSource = source,
@@ -224,6 +261,11 @@ class Orbit5gEngine(private val context: Context) {
     }
 
     suspend fun verifyRealInternetReachability(): Triple<Boolean, Long?, Long?> = withContext(Dispatchers.IO) {
+        val activeNet = connectivityManager.boundNetworkForProcess ?: connectivityManager.activeNetwork
+        val caps = activeNet?.let { runCatching { connectivityManager.getNetworkCapabilities(it) }.getOrNull() }
+        if (activeNet == null || caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) != true) {
+            return@withContext Triple(false, null, null)
+        }
         val dnsMs = measureDnsLookupMs("connectivitycheck.gstatic.com")
         val start = System.nanoTime()
         return@withContext try {
@@ -252,10 +294,31 @@ class Orbit5gEngine(private val context: Context) {
     }
 
     suspend fun runRealSpeedAndLatencyTest(dataSaverOnConstrained: Boolean = true): SpeedTestResult = withContext(Dispatchers.IO) {
+        val activeNet = connectivityManager.boundNetworkForProcess ?: connectivityManager.activeNetwork
+        val caps = activeNet?.let { runCatching { connectivityManager.getNetworkCapabilities(it) }.getOrNull() }
+        if (activeNet == null || caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) != true) {
+            return@withContext SpeedTestResult(
+                downloadMbps = 0.0,
+                uploadMbps = 0.0,
+                latencyMs = 0L,
+                dnsLatencyMs = 0L,
+                jitterMs = 0L,
+                packetLossPercent = 100.0,
+                networkTypeLabel = NetworkType.OFFLINE.displayName,
+                probeEndpoint = "لا يوجد اتصال بالإنترنت"
+            )
+        }
+
+        val isSat = (Build.VERSION.SDK_INT >= 35 &&
+            runCatching { caps.hasTransport(NetworkCapabilities.TRANSPORT_SATELLITE) }.getOrDefault(false)) ||
+            latestServiceStateNtn
+        val constrained = isSat || (Build.VERSION.SDK_INT >= 36 &&
+            runCatching { !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_BANDWIDTH_CONSTRAINED) }.getOrDefault(false))
+
         val dnsMs = measureDnsLookupMs("connectivitycheck.gstatic.com") ?: 0L
         val samples = mutableListOf<Long>()
         var failures = 0
-        val probeCount = 4
+        val probeCount = if (constrained && dataSaverOnConstrained) 2 else 4
         val endpoint = "https://connectivitycheck.gstatic.com/generate_204"
 
         repeat(probeCount) {
@@ -278,34 +341,23 @@ class Orbit5gEngine(private val context: Context) {
         }
         val packetLoss = (failures.toDouble() / probeCount.toDouble()) * 100.0
 
-        val activeNet = connectivityManager.boundNetworkForProcess ?: connectivityManager.activeNetwork
-        val caps = activeNet?.let { runCatching { connectivityManager.getNetworkCapabilities(it) }.getOrNull() }
-        val isSat = Build.VERSION.SDK_INT >= 35 && caps != null &&
-            runCatching { caps.hasTransport(NetworkCapabilities.TRANSPORT_SATELLITE) }.getOrDefault(false)
-        val constrained = Build.VERSION.SDK_INT >= 36 && caps != null &&
-            runCatching { !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_BANDWIDTH_CONSTRAINED) }.getOrDefault(isSat)
-
-        val dlBytes = if (constrained && dataSaverOnConstrained) 262_144 else 1_048_576
+        val dlBytes = if ((constrained || isSat) && dataSaverOnConstrained) 65_536 else 1_048_576
         val (dlMbps, probeUsed) = measureHttpsDownloadMbps(dlBytes)
 
-        val ulBytes = if (constrained && dataSaverOnConstrained) 65_536 else 262_144
+        val ulBytes = if ((constrained || isSat) && dataSaverOnConstrained) 32_768 else 262_144
         val measuredUl = measureHttpsUploadMbps(ulBytes)
-        val ulMbps = measuredUl ?: (((caps?.linkUpstreamBandwidthKbps ?: 0) / 1000.0).coerceAtLeast(0.0))
+        val ulMbps = measuredUl ?: ((caps.linkUpstreamBandwidthKbps / 1000.0).coerceAtLeast(0.0))
 
-        val obs = if (caps != null) {
-            SatelliteLinkObservation(
-                hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
-                isValidated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
-                isSatelliteTransport = isSat,
-                isBandwidthConstrained = constrained,
-                isMetered = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED),
-                downstreamKbps = caps.linkDownstreamBandwidthKbps,
-                upstreamKbps = caps.linkUpstreamBandwidthKbps,
-                handoverState = if (isSat) HandoverState.SATELLITE_ACTIVE else HandoverState.TERRESTRIAL_ACTIVE
-            )
-        } else {
-            SatelliteLinkObservation(false, false, false, false, false, 0, 0, HandoverState.IDLE)
-        }
+        val obs = SatelliteLinkObservation(
+            hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+            isValidated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+            isSatelliteTransport = isSat,
+            isBandwidthConstrained = constrained,
+            isMetered = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED),
+            downstreamKbps = caps.linkDownstreamBandwidthKbps,
+            upstreamKbps = caps.linkUpstreamBandwidthKbps,
+            handoverState = if (isSat) HandoverState.SATELLITE_ACTIVE else HandoverState.TERRESTRIAL_ACTIVE
+        )
         val telemetry = readCurrentTelemetry(obs)
 
         SpeedTestResult(

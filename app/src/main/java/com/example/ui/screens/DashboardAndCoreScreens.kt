@@ -1,9 +1,12 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -27,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CellTower
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.DataUsage
 import androidx.compose.material.icons.filled.Devices
@@ -42,15 +46,18 @@ import androidx.compose.material.icons.filled.SignalCellularAlt
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -72,6 +79,7 @@ import com.example.model.DeviceCompatibilityReport
 import com.example.model.LiveTelemetry
 import com.example.model.NetworkPreferences
 import com.example.model.NetworkRoutingMode
+import com.example.model.NtnServiceState
 import com.example.model.SatelliteProviderIntegration
 import com.example.ui.components.CompatibilityTierBadge
 import com.example.ui.components.ConnectNowHeroButton
@@ -81,6 +89,7 @@ import com.example.ui.components.SectionHeader
 import com.example.ui.theme.FiveGIndigo
 import com.example.ui.theme.OrbitalCyan
 import com.example.ui.theme.TelemetryAmber
+import com.example.ui.theme.TelemetryCrimson
 import com.example.ui.theme.TelemetryEmerald
 
 fun openSystemInternetPanel(context: Context) {
@@ -99,6 +108,14 @@ fun openSystemInternetPanel(context: Context) {
 fun openSystemWirelessSettings(context: Context) {
     runCatching {
         context.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+}
+
+fun openSystemDataRoamingSettings(context: Context) {
+    runCatching {
+        context.startActivity(Intent(Settings.ACTION_DATA_ROAMING_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }.onFailure {
+        openSystemWirelessSettings(context)
     }
 }
 
@@ -487,15 +504,25 @@ private fun QuickModuleTile(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SatelliteScreen(
     telemetry: LiveTelemetry,
     compatibility: DeviceCompatibilityReport,
+    ntnState: NtnServiceState = NtnServiceState(),
     providers: List<SatelliteProviderIntegration>,
     isSwitchingTransport: Boolean,
-    onRequestSatelliteLink: () -> Unit
+    onRequestSatelliteLink: () -> Unit,
+    onRunNtnProbe: () -> Unit = {},
+    onToggleConstrainedOptimization: (Boolean) -> Unit = {},
+    onPermissionsGranted: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val ntnPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        onPermissionsGranted()
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -504,66 +531,297 @@ fun SatelliteScreen(
     ) {
         item {
             SectionHeader(
-                overline = "محرك الاتصال الفضائي",
-                title = "الاتصال المباشر بالأقمار و 3GPP NTN",
-                subtitle = "فحص حقيقي لإطار أندرويد للأقمار الصناعية ومحاولة الربط الفعلي بقناة TRANSPORT_SATELLITE."
+                overline = "مركز خدمة 3GPP NTN الكاملة",
+                title = "الاتصال الفضائي والشبكات المقيدة",
+                subtitle = "فحص مباشر لواجهات أندرويد 15+ الفضائية (ServiceState NTN و TRANSPORT_SATELLITE) وبروتوكول النطاق المقيد."
             )
         }
 
+        // Main NTN Readiness & Control Card
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                border = BorderStroke(
+                    1.dp,
+                    if (ntnState.isTransportSatelliteActive || ntnState.isServiceStateNtnActive) TelemetryEmerald
+                    else MaterialTheme.colorScheme.outlineVariant
+                )
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    CompatibilityTierBadge(tier = compatibility.tier)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CompatibilityTierBadge(tier = compatibility.tier)
+                        Surface(
+                            color = OrbitalCyan.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(50)
+                        ) {
+                            Text(
+                                text = "جاهزية NTN: ${ntnState.readinessScore}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = OrbitalCyan,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+
                     Text(
-                        text = "حالة التسليم الفضائي: ${telemetry.handoverState.label}",
-                        style = MaterialTheme.typography.titleMedium
+                        text = ntnState.ntnSessionStatusLabel,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (ntnState.isTransportSatelliteActive || ntnState.isServiceStateNtnActive) TelemetryEmerald else MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "حالة التسليم الفضائي: ${ntnState.handoverState.label}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary
                     )
                     Text(
                         text = compatibility.diagnosticSummary,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    if (!compatibility.canActivateDirectSatellite) {
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    NtnFlagRow("إطار النظام الفضائي (Android 15+)", ntnState.isAndroid15Plus)
+                    NtnFlagRow("ميزة العتاد (telephony.satellite)", ntnState.hasTelephonySatelliteFeature)
+                    NtnFlagRow("خدمة SatelliteManager", ntnState.hasSatelliteManagerService)
+                    NtnFlagRow("حالة المودم NTN (ServiceState)", ntnState.isServiceStateNtnActive)
+                    NtnFlagRow("قناة البيانات TRANSPORT_SATELLITE", ntnState.isTransportSatelliteActive)
+                    NtnFlagRow("إدارة النطاق المقيد (Constrained)", ntnState.isBandwidthConstrained || ntnState.constrainedBurstOptimization)
+
+                    Text(
+                        text = "المشغّل: ${ntnState.carrierName} (${ntnState.carrierPlmn}) • ${ntnState.simStateLabel}" +
+                            if (ntnState.isRoaming) " • تجوال نشط" else "",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    if (!ntnState.lastErrorOrNote.isNullOrBlank()) {
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             shape = MaterialTheme.shapes.small
                         ) {
                             Text(
-                                text = "تم قفل ادعاء الاتصال الفضائي المباشر لأن هذا الجهاز في الفئة ${compatibility.tier.code} (${compatibility.tier.label}). يتم استخدام الشبكات الفعلية المتاحة فقط.",
+                                text = ntnState.lastErrorOrNote,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = TelemetryAmber,
-                                modifier = Modifier.padding(12.dp)
-                            )
-                        }
-                    } else {
-                        Surface(
-                            color = TelemetryEmerald.copy(alpha = 0.14f),
-                            shape = MaterialTheme.shapes.small
-                        ) {
-                            Text(
-                                text = "قناة النقل الفضائي المباشر نشطة فعلياً عبر إطار أندرويد.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = TelemetryEmerald,
+                                color = if (ntnState.isTransportSatelliteActive) TelemetryEmerald else TelemetryAmber,
                                 modifier = Modifier.padding(12.dp)
                             )
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Button(
                             onClick = onRequestSatelliteLink,
-                            enabled = !isSwitchingTransport,
+                            enabled = !isSwitchingTransport && !ntnState.isProbing,
                             modifier = Modifier.testTag("request_satellite_link_button")
                         ) {
-                            Text(if (isSwitchingTransport) "جاري الفحص..." else "محاولة ربط القمر الصناعي")
+                            if (isSwitchingTransport || ntnState.isProbing) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Spacer(modifier = Modifier.width(8.dp))
+                            }
+                            Text(if (isSwitchingTransport || ntnState.isProbing) "جاري فحص NTN..." else "تفعيل وفحص مسار NTN")
+                        }
+
+                        OutlinedButton(
+                            onClick = onRunNtnProbe,
+                            enabled = !ntnState.isProbing,
+                            modifier = Modifier.testTag("run_ntn_probe_button")
+                        ) {
+                            Text("فحص بروتوكول DNS / TLS / MTU")
+                        }
+                    }
+
+                    if (!ntnState.hasPhoneStatePermission || !ntnState.hasCoarseLocationPermission) {
+                        OutlinedButton(
+                            onClick = {
+                                ntnPermissionLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.READ_PHONE_STATE,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION
+                                    )
+                                )
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("grant_ntn_permissions_button")
+                        ) {
+                            Text("منح أذونات المودم والموقع لقراءة إشارة NTN الفعلية")
+                        }
+                    }
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(onClick = { openSystemDataRoamingSettings(context) }) {
+                            Text("إعدادات التجوال والبيانات")
                         }
                         OutlinedButton(onClick = { openSystemWirelessSettings(context) }) {
                             Text("إعدادات الشريحة والشبكة")
                         }
+                        OutlinedButton(onClick = { openSystemInternetPanel(context) }) {
+                            Text("لوحة الإنترنت بالنظام")
+                        }
                     }
+                }
+            }
+        }
+
+        // Constrained Mode & Protocol Diagnostics Card
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "تحليل الرابط المقيد وبروتوكول IP",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = OrbitalCyan
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "وضع التراسل المتقطع NTN Burst",
+                                style = MaterialTheme.typography.bodyLarge
+                            )
+                            Text(
+                                text = "تقليص حجم حزم الاختبار والطلبات تلقائياً عند الاتصال برابط فضائي مقيد.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Switch(
+                            checked = ntnState.constrainedBurstOptimization,
+                            onCheckedChange = onToggleConstrainedOptimization,
+                            modifier = Modifier.testTag("ntn_constrained_switch")
+                        )
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    Text(
+                        text = "IPv4: ${ntnState.ipv4Address} • MTU: ${ntnState.mtu ?: "--"}",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        text = "IPv6: ${ntnState.ipv6Address}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "نظام DNS الخاص: ${ntnState.privateDnsStatus} • إشارة الراديو: ${ntnState.ntnSignalDbm?.let { "$it dBm (${ntnState.ntnSignalBars}/4)" } ?: telemetry.signalQualityLabel}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    val probe = ntnState.lastProbe
+                    if (probe != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("ntn_probe_result_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "نتائج آخر فحص فعلي لبروتوكول NTN",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (probe.http204Success) TelemetryEmerald else TelemetryAmber
+                                )
+                                Text(
+                                    text = "DNS: ${if (probe.dnsResolved) "ناجح (${probe.dnsLatencyMs ?: "--"} ms)" else "متعذّر"} • " +
+                                        "TLS 1.3: ${if (probe.tlsHandshakeSuccess) "ناجح (${probe.tlsLatencyMs ?: "--"} ms)" else "متعذّر"}",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Text(
+                                    text = "HTTP 204: ${if (probe.http204Success) "ناجح (${probe.http204LatencyMs ?: "--"} ms)" else "غير متاح"} • " +
+                                        "توافق النطاق المقيد: ${if (probe.isConstrainedCompliant) "مؤهّل" else "غير مكتمل"}",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Text(
+                                    text = probe.diagnosticMessage,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3GPP Rel-17/Rel-18 NTN Spectrum Matrix
+        item {
+            SectionHeader(
+                overline = "نطاقات 3GPP Rel-17 / Rel-18 NTN",
+                title = "مصفوفة الترددات والمدارات الفضائية",
+                modifier = Modifier.testTag("ntn_spectrum_section")
+            )
+        }
+
+        items(ntnState.spectrumBands.size) { index ->
+            val band = ntnState.spectrumBands[index]
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${band.bandCode} — ${band.spectrumName}",
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Surface(
+                            color = (if (band.isDeviceEligible) TelemetryEmerald else TelemetryAmber).copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(50)
+                        ) {
+                            Text(
+                                text = band.readinessLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (band.isDeviceEligible) TelemetryEmerald else TelemetryAmber,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = "التردد: ${band.frequencyRange}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = OrbitalCyan
+                    )
+                    Text(
+                        text = "المدار: ${band.orbitRegime} • زمن الرحلة المتوقع RTT: ${band.expectedRttMs}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "المشغّلون المستهدفون: ${band.targetProviders}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -621,6 +879,38 @@ fun SatelliteScreen(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun NtnFlagRow(label: String, active: Boolean) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f)
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = if (active) Icons.Filled.CheckCircle else Icons.Filled.Warning,
+                contentDescription = if (active) "متوفر" else "غير نشط",
+                tint = if (active) TelemetryEmerald else TelemetryAmber,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = if (active) "متوفر" else "غير نشط",
+                style = MaterialTheme.typography.labelMedium,
+                color = if (active) TelemetryEmerald else TelemetryAmber
+            )
         }
     }
 }

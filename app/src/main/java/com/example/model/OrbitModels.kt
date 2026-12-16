@@ -46,6 +46,8 @@ data class DeviceCompatibilityReport(
     val supports5gHardware: Boolean,
     val supportsNtn: Boolean,
     val supportsAndroidSatelliteFramework: Boolean,
+    val hasTelephonySatelliteFeature: Boolean = false,
+    val isServiceStateNtnActive: Boolean = false,
     val satelliteHardwareReported: Boolean,
     val simStateLabel: String,
     val mobileDataEnabled: Boolean,
@@ -95,6 +97,62 @@ data class SatelliteProviderIntegration(
     val requiresOfficialCredentials: Boolean,
     val isLiveConnected: Boolean,
     val integrationNotes: String
+)
+
+data class NtnSpectrumBand(
+    val bandCode: String,
+    val spectrumName: String,
+    val frequencyRange: String,
+    val orbitRegime: String,
+    val expectedRttMs: String,
+    val targetProviders: String,
+    val readinessLabel: String,
+    val isDeviceEligible: Boolean
+)
+
+data class NtnDiagnosticProbeResult(
+    val isNetworkAvailable: Boolean,
+    val dnsResolved: Boolean,
+    val dnsLatencyMs: Long?,
+    val tlsHandshakeSuccess: Boolean,
+    val tlsLatencyMs: Long?,
+    val http204Success: Boolean,
+    val http204LatencyMs: Long?,
+    val ipv4Address: String,
+    val ipv6Address: String,
+    val mtu: Int?,
+    val isConstrainedCompliant: Boolean,
+    val diagnosticMessage: String,
+    val timestampEpochMs: Long = System.currentTimeMillis()
+)
+
+data class NtnServiceState(
+    val isAndroid15Plus: Boolean = false,
+    val hasTelephonySatelliteFeature: Boolean = false,
+    val hasSatelliteManagerService: Boolean = false,
+    val isServiceStateNtnActive: Boolean = false,
+    val isTransportSatelliteActive: Boolean = false,
+    val isBandwidthConstrained: Boolean = false,
+    val hasPhoneStatePermission: Boolean = false,
+    val hasCoarseLocationPermission: Boolean = false,
+    val carrierName: String = "غير متاح",
+    val carrierPlmn: String = "غير متاح",
+    val simStateLabel: String = "غير معروف",
+    val isRoaming: Boolean = false,
+    val ntnSignalDbm: Int? = null,
+    val ntnSignalBars: Int = 0,
+    val ntnSessionStatusLabel: String = "بانتظار فحص NTN",
+    val handoverState: HandoverState = HandoverState.IDLE,
+    val ipv4Address: String = "—",
+    val ipv6Address: String = "—",
+    val mtu: Int? = null,
+    val privateDnsStatus: String = "قياسي",
+    val constrainedBurstOptimization: Boolean = true,
+    val readinessScore: Int = 0,
+    val spectrumBands: List<NtnSpectrumBand> = emptyList(),
+    val lastProbe: NtnDiagnosticProbeResult? = null,
+    val isProbing: Boolean = false,
+    val lastErrorOrNote: String? = null
 )
 
 enum class HandoverState(val label: String) {

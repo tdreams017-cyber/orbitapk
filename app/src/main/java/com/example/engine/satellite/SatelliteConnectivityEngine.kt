@@ -230,7 +230,9 @@ class SatelliteConnectivityEngine(private val context: Context) {
 
         try {
             connectivityManager.requestNetwork(builder.build(), cb)
-        } catch (e: Exception) {
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
             Log.w(TAG, "requestNetwork failed for $mode", e)
             val active = connectivityManager.activeNetwork
             val obs = evaluateCapabilities(
@@ -241,7 +243,7 @@ class SatelliteConnectivityEngine(private val context: Context) {
                 success = false,
                 boundToRequestedTransport = false,
                 activeMode = currentRoutingMode,
-                message = "تعذّر طلب مسار ${mode.shortLabel}: ${e.localizedMessage ?: "الشبكة غير متاحة"}",
+                message = "تعذّر طلب مسار ${mode.shortLabel}: ${e.localizedMessage ?: "الصلاحية أو الشبكة غير متاحة"}",
                 observation = obs
             )
         }
@@ -342,12 +344,12 @@ class SatelliteConnectivityEngine(private val context: Context) {
             false
         }
 
-        val isBandwidthConstrained = if (Build.VERSION.SDK_INT >= 36) {
+        val isBandwidthConstrained = isSatellite || if (Build.VERSION.SDK_INT >= 36) {
             runCatching {
                 !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_BANDWIDTH_CONSTRAINED)
-            }.getOrDefault(isSatellite)
+            }.getOrDefault(false)
         } else {
-            isSatellite
+            false
         }
 
         val handoverState = when {

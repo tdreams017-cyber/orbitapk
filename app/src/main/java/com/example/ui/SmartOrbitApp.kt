@@ -75,6 +75,7 @@ import com.example.data.PreferencesRepository
 import com.example.engine.OneTapConnectOrchestrator
 import com.example.engine.compatibility.DeviceCompatibilityEngine
 import com.example.engine.fiveg.Orbit5gEngine
+import com.example.engine.ntn.NtnServiceEngine
 import com.example.engine.satellite.SatelliteConnectivityEngine
 import com.example.model.NetworkRoutingMode
 import com.example.ui.screens.AccountScreen
@@ -117,7 +118,7 @@ data class OrbitNavDestination(
 
 val ALL_ORBIT_DESTINATIONS = listOf(
     OrbitNavDestination(OrbitRoutes.HOME, "الرئيسية", Icons.Filled.Home, isPrimaryBar = true),
-    OrbitNavDestination(OrbitRoutes.SATELLITES, "الأقمار", Icons.Filled.SatelliteAlt, isPrimaryBar = true),
+    OrbitNavDestination(OrbitRoutes.SATELLITES, "خدمة NTN", Icons.Filled.SatelliteAlt, isPrimaryBar = true),
     OrbitNavDestination(OrbitRoutes.FIVE_G, "محرك 5G", Icons.Filled.NetworkCheck, isPrimaryBar = true),
     OrbitNavDestination(OrbitRoutes.AI, "الذكاء AI", Icons.Filled.AutoAwesome, isPrimaryBar = true),
     OrbitNavDestination(OrbitRoutes.COVERAGE, "التغطية", Icons.Filled.Map),
@@ -179,8 +180,10 @@ private fun AuthenticatedOrbitShell(
                 val compatEngine = DeviceCompatibilityEngine(app)
                 val satEngine = SatelliteConnectivityEngine(app)
                 val fiveGEngine = Orbit5gEngine(app)
+                val ntnEngine = NtnServiceEngine(app)
                 val orchestrator = OneTapConnectOrchestrator(compatEngine, satEngine, fiveGEngine)
                 SmartOrbitViewModel(
+                    appContext = app,
                     currentUserId = currentUserId,
                     userDisplayName = userDisplayName,
                     orbitRepository = OrbitRepository(db),
@@ -188,6 +191,7 @@ private fun AuthenticatedOrbitShell(
                     compatibilityEngine = compatEngine,
                     satelliteEngine = satEngine,
                     fiveGEngine = fiveGEngine,
+                    ntnEngine = ntnEngine,
                     oneTapOrchestrator = orchestrator,
                     aiNetworkManager = OrbitAiNetworkManager()
                 )
@@ -198,6 +202,7 @@ private fun AuthenticatedOrbitShell(
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val telemetry by viewModel.telemetry.collectAsStateWithLifecycle()
     val compatibility by viewModel.compatibility.collectAsStateWithLifecycle()
+    val ntnState by viewModel.ntnState.collectAsStateWithLifecycle()
     val providers by viewModel.providers.collectAsStateWithLifecycle()
     val connectPipeline by viewModel.connectPipeline.collectAsStateWithLifecycle()
     val speedResult by viewModel.speedTestState.collectAsStateWithLifecycle()
@@ -335,11 +340,13 @@ private fun AuthenticatedOrbitShell(
                                 SatelliteScreen(
                                     telemetry = telemetry,
                                     compatibility = compatibility,
+                                    ntnState = ntnState,
                                     providers = providers,
                                     isSwitchingTransport = isSwitchingTransport,
-                                    onRequestSatelliteLink = {
-                                        viewModel.selectRoutingMode(NetworkRoutingMode.SATELLITE_CONSTRAINED)
-                                    }
+                                    onRequestSatelliteLink = viewModel::requestNtnHandover,
+                                    onRunNtnProbe = viewModel::runNtnDiagnosticProbe,
+                                    onToggleConstrainedOptimization = viewModel::toggleDataSaver,
+                                    onPermissionsGranted = viewModel::onRuntimePermissionsUpdated
                                 )
                             }
                             composable(OrbitRoutes.FIVE_G) {
@@ -376,7 +383,10 @@ private fun AuthenticatedOrbitShell(
                                 DevicesScreen(
                                     compatibility = compatibility,
                                     registeredDevices = devicesState,
-                                    onRescanDevice = viewModel::runCompatibilityScan
+                                    onRescanDevice = {
+                                        viewModel.onRuntimePermissionsUpdated()
+                                        viewModel.runCompatibilityScan()
+                                    }
                                 )
                             }
                             composable(OrbitRoutes.LOGS) {

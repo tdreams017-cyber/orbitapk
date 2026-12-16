@@ -24,6 +24,7 @@ import com.example.data.SecurityAuditEventDoc
 import com.example.engine.OneTapConnectOrchestrator
 import com.example.engine.compatibility.DeviceCompatibilityEngine
 import com.example.engine.fiveg.Orbit5gEngine
+import com.example.engine.ntn.NtnServiceEngine
 import com.example.engine.satellite.SatelliteConnectivityEngine
 import com.example.engine.satellite.SatelliteLinkObservation
 import com.example.model.ConnectPipelineState
@@ -33,6 +34,7 @@ import com.example.model.HandoverState
 import com.example.model.LiveTelemetry
 import com.example.model.NetworkPreferences
 import com.example.model.NetworkRoutingMode
+import com.example.model.NtnServiceState
 import com.example.model.SatelliteProviderIntegration
 import com.example.model.SpeedTestResult
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -77,6 +79,7 @@ sealed interface AiChatUiState {
 }
 
 class SmartOrbitViewModel(
+    private val appContext: Context,
     private val currentUserId: String,
     private val userDisplayName: String,
     private val orbitRepository: OrbitRepository,
@@ -84,6 +87,7 @@ class SmartOrbitViewModel(
     private val compatibilityEngine: DeviceCompatibilityEngine,
     private val satelliteEngine: SatelliteConnectivityEngine,
     private val fiveGEngine: Orbit5gEngine,
+    private val ntnEngine: NtnServiceEngine,
     private val oneTapOrchestrator: OneTapConnectOrchestrator,
     private val aiNetworkManager: OrbitAiNetworkManager
 ) : ViewModel() {
@@ -113,6 +117,15 @@ class SmartOrbitViewModel(
 
     private val _telemetry = MutableStateFlow(fiveGEngine.readCurrentTelemetry(_latestObservation.value))
     val telemetry: StateFlow<LiveTelemetry> = _telemetry.asStateFlow()
+
+    private val _ntnState = MutableStateFlow(
+        ntnEngine.buildNtnServiceState(
+            compatibility = _compatibility.value,
+            observation = _latestObservation.value,
+            dataSaverOnConstrained = preferences.value.dataSaverOnConstrained
+        )
+    )
+    val ntnState: StateFlow<NtnServiceState> = _ntnState.asStateFlow()
 
     private val _providers = MutableStateFlow<List<SatelliteProviderIntegration>>(emptyList())
     val providers: StateFlow<List<SatelliteProviderIntegration>> = _providers.asStateFlow()
@@ -156,6 +169,9 @@ class SmartOrbitViewModel(
     init {
         bootstrapSession()
         observeNetworkUpdates()
+        if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+            refreshCoverageLocation(appContext)
+        }
     }
 
     private fun bootstrapSession() {
@@ -177,25 +193,43 @@ class SmartOrbitViewModel(
         viewModelScope.launch {
             satelliteEngine.observeConstrainedAndActiveNetworks().collectLatest { obs ->
                 _latestObservation.value = obs
-                val report = compatibilityEngine.inspectDevice()
-                _compatibility.value = report
-                _providers.value = satelliteEngine.getProviderIntegrations(
-                    carrierName = report.carrierName,
-                    supportsAndroidSatelliteFramework = report.supportsAndroidSatelliteFramework,
-                    hasLiveSatelliteTransport = obs.isSatelliteTransport
-                )
-                val current = _telemetry.value
-                _telemetry.value = fiveGEngine.readCurrentTelemetry(
-                    satelliteObs = obs,
-                    measuredDownloadMbps = current.downloadMbps.takeIf { it > 0.0 },
-                    measuredUploadMbps = current.uploadMbps.takeIf { it > 0.0 },
-                    measuredLatencyMs = current.latencyMs,
-                    measuredDnsLatencyMs = current.dnsLatencyMs,
-                    measuredJitterMs = current.jitterMs,
-                    measuredPacketLoss = current.packetLossPercent
-                )
+                refreshDerivedStates(obs)
             }
         }
+    }
+
+    private fun refreshDerivedStates(
+        obs: SatelliteLinkObservation = _latestObservation.value,
+        note: String? = _ntnState.value.lastErrorOrNote
+    ) {
+        fiveGEngine.refreshTelephonyListeners()
+        ntnEngine.refreshListeners()
+        val report = compatibilityEngine.inspectDevice()
+        _compatibility.value = report
+        val satActive = obs.isSatelliteTransport || report.isServiceStateNtnActive
+        _providers.value = satelliteEngine.getProviderIntegrations(
+            carrierName = report.carrierName,
+            supportsAndroidSatelliteFramework = report.supportsAndroidSatelliteFramework,
+            hasLiveSatelliteTransport = satActive
+        )
+        val current = _telemetry.value
+        _telemetry.value = fiveGEngine.readCurrentTelemetry(
+            satelliteObs = obs,
+            measuredDownloadMbps = current.downloadMbps.takeIf { it > 0.0 },
+            measuredUploadMbps = current.uploadMbps.takeIf { it > 0.0 },
+            measuredLatencyMs = current.latencyMs,
+            measuredDnsLatencyMs = current.dnsLatencyMs,
+            measuredJitterMs = current.jitterMs,
+            measuredPacketLoss = current.packetLossPercent
+        )
+        _ntnState.value = ntnEngine.buildNtnServiceState(
+            compatibility = report,
+            observation = obs,
+            dataSaverOnConstrained = preferences.value.dataSaverOnConstrained,
+            lastProbe = _ntnState.value.lastProbe,
+            isProbing = _ntnState.value.isProbing,
+            lastNote = note
+        )
     }
 
     fun selectRoutingMode(mode: NetworkRoutingMode) {
@@ -206,17 +240,102 @@ class SmartOrbitViewModel(
                 preferencesRepository.updatePreferences { it.copy(preferredRoutingMode = mode) }
                 val bindResult = satelliteEngine.bindPreferredTransport(mode)
                 _latestObservation.value = bindResult.observation
-                val updated = fiveGEngine.readCurrentTelemetry(bindResult.observation)
-                _telemetry.value = updated
+                refreshDerivedStates(bindResult.observation, bindResult.message)
+                val updated = _telemetry.value
                 _actionBanner.value = bindResult.message
                 orbitRepository.logAuditEvent(
                     eventType = "تغيير_المسار",
                     severity = if (bindResult.boundToRequestedTransport) "INFO" else "WARN",
                     detail = "المسار المطلوب=${mode.shortLabel}، النتيجة=${updated.networkType.displayName}"
                 )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "selectRoutingMode error", e)
+                _actionBanner.value = "تعذّر تبديل المسار: ${e.localizedMessage ?: "خطأ غير متوقع"}"
             } finally {
                 _isSwitchingTransport.value = false
             }
+        }
+    }
+
+    fun requestNtnHandover() {
+        if (_isSwitchingTransport.value || _ntnState.value.isProbing) return
+        viewModelScope.launch {
+            _isSwitchingTransport.value = true
+            _ntnState.value = _ntnState.value.copy(isProbing = true)
+            try {
+                preferencesRepository.updatePreferences {
+                    it.copy(preferredRoutingMode = NetworkRoutingMode.SATELLITE_CONSTRAINED)
+                }
+                val bindResult = satelliteEngine.bindPreferredTransport(NetworkRoutingMode.SATELLITE_CONSTRAINED)
+                _latestObservation.value = bindResult.observation
+                val probe = ntnEngine.runNtnDiagnosticProbe()
+                val note = "${bindResult.message} • ${probe.diagnosticMessage}"
+                refreshDerivedStates(bindResult.observation, note)
+                _ntnState.value = _ntnState.value.copy(
+                    lastProbe = probe,
+                    isProbing = false,
+                    lastErrorOrNote = note
+                )
+                _actionBanner.value = bindResult.message
+                orbitRepository.logAuditEvent(
+                    eventType = "طلب_تسليم_NTN",
+                    severity = if (bindResult.boundToRequestedTransport) "INFO" else "WARN",
+                    detail = note
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "requestNtnHandover failed", e)
+                _ntnState.value = _ntnState.value.copy(
+                    isProbing = false,
+                    lastErrorOrNote = e.localizedMessage ?: "تعذّر فحص مسار NTN"
+                )
+                _actionBanner.value = "تعذّر فحص NTN: ${e.localizedMessage ?: "حاول مجدداً"}"
+            } finally {
+                _isSwitchingTransport.value = false
+            }
+        }
+    }
+
+    fun runNtnDiagnosticProbe() {
+        if (_ntnState.value.isProbing) return
+        viewModelScope.launch {
+            _ntnState.value = _ntnState.value.copy(isProbing = true)
+            try {
+                val probe = ntnEngine.runNtnDiagnosticProbe()
+                refreshDerivedStates(_latestObservation.value, probe.diagnosticMessage)
+                _ntnState.value = _ntnState.value.copy(
+                    lastProbe = probe,
+                    isProbing = false,
+                    lastErrorOrNote = probe.diagnosticMessage
+                )
+                _actionBanner.value = probe.diagnosticMessage
+                orbitRepository.logAuditEvent(
+                    eventType = "فحص_بروتوكول_NTN",
+                    severity = if (probe.http204Success) "INFO" else "WARN",
+                    detail = probe.diagnosticMessage
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "NTN probe failed", e)
+                _ntnState.value = _ntnState.value.copy(
+                    isProbing = false,
+                    lastErrorOrNote = e.localizedMessage ?: "تعذّر فحص بروتوكول NTN"
+                )
+            }
+        }
+    }
+
+    fun onRuntimePermissionsUpdated() {
+        refreshDerivedStates(_latestObservation.value)
+        if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+            refreshCoverageLocation(appContext)
+        }
+        viewModelScope.launch {
+            orbitRepository.upsertCurrentDevice(_compatibility.value)
         }
     }
 
@@ -232,6 +351,13 @@ class SmartOrbitViewModel(
                 onTelemetryReady = { liveTelemetry, deviceReport ->
                     _telemetry.value = liveTelemetry
                     _compatibility.value = deviceReport
+                    _ntnState.value = ntnEngine.buildNtnServiceState(
+                        compatibility = deviceReport,
+                        observation = _latestObservation.value,
+                        dataSaverOnConstrained = preferences.value.dataSaverOnConstrained,
+                        lastProbe = _ntnState.value.lastProbe,
+                        isProbing = _ntnState.value.isProbing
+                    )
                     viewModelScope.launch {
                         orbitRepository.upsertCurrentDevice(deviceReport)
                         val logRes = orbitRepository.saveConnectionLog(
@@ -267,14 +393,8 @@ class SmartOrbitViewModel(
 
     fun runCompatibilityScan() {
         viewModelScope.launch {
-            val report = compatibilityEngine.inspectDevice()
-            _compatibility.value = report
-            _providers.value = satelliteEngine.getProviderIntegrations(
-                carrierName = report.carrierName,
-                supportsAndroidSatelliteFramework = report.supportsAndroidSatelliteFramework,
-                hasLiveSatelliteTransport = _latestObservation.value.isSatelliteTransport
-            )
-            _telemetry.value = fiveGEngine.readCurrentTelemetry(_latestObservation.value)
+            refreshDerivedStates(_latestObservation.value)
+            val report = _compatibility.value
             val res = orbitRepository.upsertCurrentDevice(report)
             _actionBanner.value = if (res.isSuccess) {
                 "تم فحص الجهاز: الفئة ${report.tier.code} (${report.tier.label})"

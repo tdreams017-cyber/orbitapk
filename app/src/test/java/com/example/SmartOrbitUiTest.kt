@@ -1,10 +1,14 @@
 package com.example
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import com.example.model.CompatibilityTier
 import com.example.model.ConnectPipelineState
 import com.example.model.CoverageIntelligenceState
@@ -119,5 +123,53 @@ class SmartOrbitUiTest {
         }
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("الفئة D • شبكات أرضية فقط (5G / 4G / Wi-Fi)").assertIsDisplayed()
+    }
+
+    @Test
+    fun `satellite screen triggers NTN probe and toggles constrained optimization`() {
+        var probeTriggered = false
+        var toggledState: Boolean? = null
+        val ntnState = com.example.model.NtnServiceState(
+            isAndroid15Plus = true,
+            readinessScore = 65,
+            constrainedBurstOptimization = true,
+            lastProbe = com.example.model.NtnDiagnosticProbeResult(
+                isNetworkAvailable = true,
+                dnsResolved = true,
+                dnsLatencyMs = 18,
+                tlsHandshakeSuccess = true,
+                tlsLatencyMs = 42,
+                http204Success = true,
+                http204LatencyMs = 55,
+                ipv4Address = "10.0.0.2",
+                ipv6Address = "—",
+                mtu = 1400,
+                isConstrainedCompliant = true,
+                diagnosticMessage = "تم اجتياز فحص مسار NTN بنجاح"
+            )
+        )
+
+        composeTestRule.setContent {
+            SmartOrbitTheme {
+                SatelliteScreen(
+                    telemetry = LiveTelemetry(),
+                    compatibility = sampleReport,
+                    ntnState = ntnState,
+                    providers = emptyList(),
+                    isSwitchingTransport = false,
+                    onRequestSatelliteLink = {},
+                    onRunNtnProbe = { probeTriggered = true },
+                    onToggleConstrainedOptimization = { toggledState = it }
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("جاهزية NTN: 65%").assertIsDisplayed()
+        composeTestRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("run_ntn_probe_button"))
+        composeTestRule.onNodeWithTag("run_ntn_probe_button").performScrollTo().assertIsDisplayed().performClick()
+        assertTrue(probeTriggered)
+        composeTestRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("ntn_constrained_switch"))
+        composeTestRule.onNodeWithTag("ntn_constrained_switch").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals(false, toggledState)
     }
 }

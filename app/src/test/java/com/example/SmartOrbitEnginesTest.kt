@@ -120,4 +120,46 @@ class SmartOrbitEnginesTest {
         assertTrue(lastState.awaitingFallbackConsent)
         assertEquals(ConnectStepStatus.WARNING, lastState.steps[4].status)
     }
+
+    @Test
+    fun `ntn engine builds 3gpp spectrum matrix and reflects active satellite link`() {
+        val compat = DeviceCompatibilityEngine(context)
+        val sat = SatelliteConnectivityEngine(context)
+        val ntn = com.example.engine.ntn.NtnServiceEngine(context)
+
+        val caps = ShadowNetworkCapabilities.newInstance()
+        val shadowCaps = shadowOf(caps)
+        shadowCaps.addTransportType(NetworkCapabilities.TRANSPORT_SATELLITE)
+        shadowCaps.addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        val obs = sat.evaluateCapabilities(caps)
+
+        val report = compat.inspectDevice()
+        val ntnState = ntn.buildNtnServiceState(
+            compatibility = report,
+            observation = obs,
+            dataSaverOnConstrained = true
+        )
+
+        assertTrue(ntnState.isTransportSatelliteActive)
+        assertTrue(ntnState.isBandwidthConstrained)
+        assertEquals(4, ntnState.spectrumBands.size)
+        assertTrue(ntnState.spectrumBands.any { it.bandCode.contains("n255") })
+        assertTrue(ntnState.readinessScore in 1..100)
+    }
+
+    @Test
+    fun `ntn diagnostic probe and 5g speed test fail fast cleanly when offline`() = runTest {
+        val ntn = com.example.engine.ntn.NtnServiceEngine(context)
+        val fiveG = Orbit5gEngine(context)
+        fiveG.refreshTelephonyListeners()
+        ntn.refreshListeners()
+
+        val probe = ntn.runNtnDiagnosticProbe()
+        val speed = fiveG.runRealSpeedAndLatencyTest(dataSaverOnConstrained = true)
+
+        assertFalse(probe.isNetworkAvailable)
+        assertFalse(probe.http204Success)
+        assertEquals(0.0, speed.downloadMbps, 0.001)
+        assertEquals(100.0, speed.packetLossPercent, 0.001)
+    }
 }
